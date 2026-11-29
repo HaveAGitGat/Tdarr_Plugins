@@ -128,11 +128,12 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
       if (inputCodecs.includes(currStream.codec_name.toLowerCase())) {
         convertCount += 1;
+        const autoAdjust = String(inputs.auto_adjust).toLowerCase() === 'true';
         let bitrate = `-b:a:${streamCount} `;
         if (inputs.custom_bitrate_input) {
           bitrate += inputs.custom_bitrate_input;
         } else if (inputs.bitrate) {
-          bitrate += `${inputs.auto_adjust ? (inputs.bitrate * (currStream.channels / 2)) : inputs.bitrate}k`;
+          bitrate += `${autoAdjust ? (inputs.bitrate * (currStream.channels / 2)) : inputs.bitrate}k`;
         } else {
           bitrate = '128k';
         }
