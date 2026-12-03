@@ -44,13 +44,11 @@ const details = (): IpluginDetails => ({
   name: 'Adaptive Opus Audio',
   description: `
   Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.
-  \\n\\n
   - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.
   - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,
   otherwise they are transcoded.
   - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.
   - Streams with an unknown bitrate are transcoded or copied, as chosen.
-  \\n\\n
   Layouts: 6 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.
   Bitrates are in kbps. Video and subtitle streams are not changed.
   `,

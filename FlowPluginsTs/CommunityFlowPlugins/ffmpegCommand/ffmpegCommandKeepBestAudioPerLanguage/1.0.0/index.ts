@@ -11,9 +11,8 @@ const details = (): IpluginDetails => ({
   name: 'Keep Best Audio Per Language',
   description: `
   Keeps one audio stream per language and removes the rest.
-  The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM),
+  The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM, DTS-HD MA),
   otherwise the one with the highest bitrate (the first one wins a tie).
-  \\n\\n
   Language tags are normalised, so en, eng, de, ger and deu are matched correctly.
   If no audio stream matches the languages you want to keep, all audio is kept so the file is never left silent.
   Subtitle and video streams are not changed.
@@ -116,7 +115,10 @@ const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
 
 const isLossless = (stream: IffmpegCommandStream): boolean => {
   const codec = String(stream.codec_name || '').toLowerCase();
-  return losslessCodecs.includes(codec) || codec.startsWith('pcm_');
+  const profile = String(stream.profile || '').toLowerCase();
+  return losslessCodecs.includes(codec)
+    || codec.startsWith('pcm_')
+    || (codec === 'dts' && profile.includes('dts-hd ma'));
 };
 
 const getBitrate = (stream: IffmpegCommandStream): number => parseInt(String(stream.bit_rate || 0), 10) || 0;

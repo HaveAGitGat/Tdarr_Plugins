@@ -72,6 +72,18 @@ describe('ffmpegCommandKeepBestAudioPerLanguage Plugin', () => {
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1, 3]);
   });
 
+  it('should treat DTS-HD MA as lossless but plain DTS as lossy', () => {
+    const args = makeArgs([
+      audio(1, 'eng', { codec_name: 'eac3', bit_rate: '1536000' }),
+      audio(2, 'eng', { codec_name: 'dts', profile: 'DTS-HD MA', bit_rate: '1000000' }),
+      audio(3, 'jpn', { codec_name: 'eac3', bit_rate: '1536000' }),
+      audio(4, 'jpn', { codec_name: 'dts', profile: 'DTS', bit_rate: '1509000' }),
+    ]);
+    const result = plugin(args);
+
+    expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1, 4]);
+  });
+
   it('should match 2 and 3 letter codes as the same language', () => {
     const args = makeArgs([
       audio(1, 'en', { bit_rate: '128000' }),
