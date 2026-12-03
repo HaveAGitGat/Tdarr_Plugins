@@ -1,5 +1,5 @@
-import { plugin } from
-  '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommandAdaptiveOpusAudio/1.0.0/index';
+// eslint-disable-next-line max-len
+import { plugin } from '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommandAdaptiveOpusAudioTranscoder/1.0.0/index';
 import {
   IffmpegCommandStream,
   IpluginInputArgs,
@@ -50,7 +50,7 @@ const bitrateOf = (args: string[]): string | undefined => {
   return i === -1 ? undefined : args[i + 1];
 };
 
-describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
+describe('ffmpegCommandAdaptiveOpusAudioTranscoder Plugin', () => {
   it('should leave video streams alone and not process when everything is copied', () => {
     const args = makeArgs([
       {

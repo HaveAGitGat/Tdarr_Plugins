@@ -4,7 +4,7 @@ exports.plugin = exports.details = void 0;
 var flowUtils_1 = require("../../../../FlowHelpers/1.0.0/interfaces/flowUtils");
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 var details = function () { return ({
-    name: 'Keep Best Audio Per Language',
+    name: 'Audio Language Filter',
     description: "\n  Keeps one audio stream per language and removes the rest.\n  The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM, DTS-HD MA),\n  otherwise the one with the highest bitrate (the first one wins a tie).\n  Language tags are normalised, so en, eng, de, ger and deu are matched correctly.\n  If no audio stream matches the languages you want to keep, all audio is kept so the file is never left silent.\n  Subtitle and video streams are not changed.\n  ",
     style: {
         borderColor: '#6efefc',

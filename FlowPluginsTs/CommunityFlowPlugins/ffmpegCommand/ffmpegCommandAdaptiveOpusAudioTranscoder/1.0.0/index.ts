@@ -41,7 +41,7 @@ const groups: CodecGroup[] = ['base', 'ac3', 'eac3', 'atmos'];
 const thresholdName = (group: CodecGroup, layout: Layout): string => `copyThreshold_${group}_${layout}`;
 
 const details = (): IpluginDetails => ({
-  name: 'Adaptive Opus Audio',
+  name: 'Adaptive Opus Audio Transcoder',
   description: `
   Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.
   - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.

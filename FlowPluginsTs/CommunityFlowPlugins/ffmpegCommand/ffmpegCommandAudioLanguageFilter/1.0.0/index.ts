@@ -8,7 +8,7 @@ import {
 
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 const details = (): IpluginDetails => ({
-  name: 'Keep Best Audio Per Language',
+  name: 'Audio Language Filter',
   description: `
   Keeps one audio stream per language and removes the rest.
   The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM, DTS-HD MA),

@@ -1,5 +1,5 @@
 // eslint-disable-next-line max-len
-import { plugin } from '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommandKeepBestAudioPerLanguage/1.0.0/index';
+import { plugin } from '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommandAudioLanguageFilter/1.0.0/index';
 import {
   IffmpegCommandStream,
   IpluginInputArgs,
@@ -47,7 +47,7 @@ const removedIndexes = (streams: IffmpegCommandStream[]): number[] => streams
   .filter((stream) => stream.removed)
   .map((stream) => stream.index);
 
-describe('ffmpegCommandKeepBestAudioPerLanguage Plugin', () => {
+describe('ffmpegCommandAudioLanguageFilter Plugin', () => {
   it('should keep the highest bitrate stream per language', () => {
     const args = makeArgs([
       { index: 0, codec_type: 'video', removed: false } as unknown as IffmpegCommandStream,
