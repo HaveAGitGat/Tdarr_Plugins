@@ -78,6 +78,15 @@ describe('cleanMediaRenames buildCleanName', () => {
     )).toBe('Glass Desert Part Two (2024) (Remux-2160p HDR10 DV HEVC TrueHD 7.1 Atmos - MiXeDGrp).mkv');
   });
 
+  it('should only label Atmos when the audio track itself is Atmos', () => {
+    const name = 'Movie (2026) (Bluray-2160p x265 TrueHD 7.1 Atmos - Group).mkv';
+    const x265 = { sniffEncoder: () => 'x265' };
+    expect(clean(name, [video('hevc'), audio('truehd', 8, 'eng', 'Dolby TrueHD + Dolby Atmos')], x265, '4KUHD'))
+      .toBe(name);
+    expect(clean(name, [video('hevc'), audio('opus', 8, 'eng')], x265, '4KUHD'))
+      .toBe('Movie (2026) (Bluray-2160p x265 Opus 7.1 - Group).mkv');
+  });
+
   it('should add Dual-Audio and Multi-Audio only with a primary language', () => {
     const name = 'Show - S01E01 - Pilot (WEBDL-1080p H.264 - Group).mkv';
     expect(clean(name, [video(), audio('aac', 2, 'jpn'), audio('aac', 2, 'eng')]))

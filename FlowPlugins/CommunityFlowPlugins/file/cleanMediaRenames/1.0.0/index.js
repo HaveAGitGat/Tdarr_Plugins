@@ -449,8 +449,10 @@ var buildCleanName = function (fileObj, opts) {
         var isLossless = losslessCodecs.includes(codec);
         if (isLossless || channels > 2) {
             var profile = String(audioStream.profile || '').toLowerCase();
-            var isAtmos = /atmos/.test(profile) || /atmos/.test(probeBlob);
-            var isDtsX = /dts:?x/.test(profile) || /dts:?x/.test(probeBlob);
+            // only the track itself counts: the filename and other tracks can mention Atmos/DTS:X after a transcode
+            var trackText = "".concat(profile, " ").concat(String((audioStream.tags && audioStream.tags.title) || '').toLowerCase());
+            var isAtmos = /atmos/.test(trackText);
+            var isDtsX = /dts:?x/.test(trackText);
             var codecLabel = codec.toUpperCase();
             if (codec === 'eac3')
                 codecLabel = 'DDP';

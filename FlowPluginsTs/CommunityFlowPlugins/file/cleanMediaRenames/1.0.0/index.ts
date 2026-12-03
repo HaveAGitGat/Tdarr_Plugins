@@ -430,8 +430,10 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     const isLossless = losslessCodecs.includes(codec);
     if (isLossless || channels > 2) {
       const profile = String(audioStream.profile || '').toLowerCase();
-      const isAtmos = /atmos/.test(profile) || /atmos/.test(probeBlob);
-      const isDtsX = /dts:?x/.test(profile) || /dts:?x/.test(probeBlob);
+      // only the track itself counts: the filename and other tracks can mention Atmos/DTS:X after a transcode
+      const trackText = `${profile} ${String((audioStream.tags && audioStream.tags.title) || '').toLowerCase()}`;
+      const isAtmos = /atmos/.test(trackText);
+      const isDtsX = /dts:?x/.test(trackText);
 
       let codecLabel = codec.toUpperCase();
       if (codec === 'eac3') codecLabel = 'DDP';
