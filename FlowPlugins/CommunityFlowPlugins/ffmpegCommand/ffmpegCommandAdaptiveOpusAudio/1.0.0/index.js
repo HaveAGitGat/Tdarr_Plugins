@@ -46,7 +46,7 @@ var groups = ['base', 'ac3', 'eac3', 'atmos'];
 var thresholdName = function (group, layout) { return "copyThreshold_".concat(group, "_").concat(layout); };
 var details = function () { return ({
     name: 'Adaptive Opus Audio',
-    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen.\n  Layouts: 6 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
+    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen.\n  Layouts: 5 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
     style: {
         borderColor: '#6efefc',
     },
@@ -95,7 +95,7 @@ var details = function () { return ({
             type: 'number',
             defaultValue: '288',
             inputUI: slider(1024),
-            tooltip: 'Opus bitrate in kbps for every transcoded 5.1 stream.',
+            tooltip: 'Opus bitrate in kbps for every transcoded stream with 5 to 7 channels.',
         },
         {
             label: '7.1 Bitrate',
@@ -195,7 +195,7 @@ var plugin = function (args) {
         if (channels >= 8) {
             layout = 'surround71';
         }
-        else if (channels >= 6) {
+        else if (channels >= 5) {
             layout = 'surround51';
         }
         var bitrate = getStreamBitrate(stream);

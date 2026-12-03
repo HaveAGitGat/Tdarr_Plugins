@@ -49,7 +49,7 @@ const details = (): IpluginDetails => ({
   otherwise they are transcoded.
   - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.
   - Streams with an unknown bitrate are transcoded or copied, as chosen.
-  Layouts: 6 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.
+  Layouts: 5 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.
   Bitrates are in kbps. Video and subtitle streams are not changed.
   `,
   style: {
@@ -100,7 +100,7 @@ const details = (): IpluginDetails => ({
       type: 'number',
       defaultValue: '288',
       inputUI: slider(1024),
-      tooltip: 'Opus bitrate in kbps for every transcoded 5.1 stream.',
+      tooltip: 'Opus bitrate in kbps for every transcoded stream with 5 to 7 channels.',
     },
     {
       label: '7.1 Bitrate',
@@ -206,7 +206,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
     let layout: Layout = 'stereo';
     if (channels >= 8) {
       layout = 'surround71';
-    } else if (channels >= 6) {
+    } else if (channels >= 5) {
       layout = 'surround51';
     }
     const bitrate = getStreamBitrate(stream);

@@ -134,10 +134,15 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
     expect(run({ codec_name: 'aac', channels: 2 }, { unknownBitrate: 'copy' })).toEqual([]);
   });
 
-  it('should treat 3 to 5 channels as stereo but still remap the layout', () => {
-    const args = run({ codec_name: 'flac', channels: 5 });
+  it('should treat 3 and 4 channels as stereo but still remap the layout', () => {
+    const args = run({ codec_name: 'flac', channels: 4 });
     expect(bitrateOf(args)).toBe('160k');
     expect(args).toContain('-filter:{outputIndex}');
+  });
+
+  it('should treat 5 channels as 5.1', () => {
+    expect(bitrateOf(run({ codec_name: 'dts', channels: 5, profile: 'DTS-HD MA' }))).toBe('288k');
+    expect(run({ codec_name: 'ac3', channels: 5, bit_rate: '448000' })).toEqual([]);
   });
 
   it('should use custom bitrates and thresholds', () => {
