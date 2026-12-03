@@ -16,8 +16,7 @@ const details = (): IpluginDetails => ({
   Source, resolution, HDR, video codec, audio, repack, version, edition and release group are read from the
   filename and the file itself, and put back in the order set by the template.
   Use it after Replace Original File, so the original file is renamed.
-  If Sonarr or Radarr manage the library, Apply Radarr Or Sonarr Naming Policy can rename it instead.
-  Add Notify Radarr Or Sonarr after this plugin if they need to rescan.
+  Sonarr/Radarr are optional: they are used to find the original release name and to rescan after renaming.
   `,
   style: {
     borderColor: 'green',
@@ -82,6 +81,67 @@ const details = (): IpluginDetails => ({
       If not, the generic codec name (H.264, HEVC) is used, so re-encoded files are not labelled x265.`,
     },
     {
+      label: 'Sonarr URL',
+      name: 'sonarrUrl',
+      type: 'string',
+      defaultValue: '',
+      inputUI: {
+        type: 'text',
+      },
+      tooltip: 'Optional, e.g. http://192.168.1.10:8989. Leave empty to skip Sonarr.',
+    },
+    {
+      label: 'Sonarr API Key',
+      name: 'sonarrApiKey',
+      type: 'string',
+      defaultValue: '',
+      inputUI: {
+        type: 'text',
+      },
+      tooltip: 'Sonarr > Settings > General > Security.',
+    },
+    {
+      label: 'Radarr URL',
+      name: 'radarrUrl',
+      type: 'string',
+      defaultValue: '',
+      inputUI: {
+        type: 'text',
+      },
+      tooltip: 'Optional, e.g. http://192.168.1.10:7878. Leave empty to skip Radarr.',
+    },
+    {
+      label: 'Radarr API Key',
+      name: 'radarrApiKey',
+      type: 'string',
+      defaultValue: '',
+      inputUI: {
+        type: 'text',
+      },
+      tooltip: 'Radarr > Settings > General > Security.',
+    },
+    {
+      label: 'Look Up Release Name',
+      name: 'lookUpRelease',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: {
+        type: 'switch',
+      },
+      tooltip: `Ask Sonarr/Radarr for the original release name from their import history,
+      to find the original video codec (x264, x265...) when the filename has none.`,
+    },
+    {
+      label: 'Rescan After Rename',
+      name: 'rescan',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: {
+        type: 'switch',
+      },
+      tooltip: 'Tell Sonarr/Radarr to rescan the series or movie after renaming.',
+    },
+    {
       label: 'Dry Run',
       name: 'dryRun',
       type: 'boolean',
@@ -107,6 +167,7 @@ interface IcleanOptions {
   template: string,
   primaryLanguages: string[],
   unknownGroup: string,
+  sourceTitle: string | null,
   sniffEncoder: () => string,
 }
 
@@ -317,7 +378,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   let videoCodecTag = '';
   if (codecFamily) {
     const generic = CODEC_GENERIC[codecFamily];
-    const orig = findCodecToken(base);
+    const orig = findCodecToken(base) || findCodecToken(opts.sourceTitle);
     const sniffed = (!orig || orig === 'x264' || orig === 'x265') ? opts.sniffEncoder() : 'skip';
     const encoderInStream = sniffed === 'x264' || sniffed === 'x265';
     if (orig) {
@@ -591,18 +652,123 @@ const sniffEncoder = (filePath: string): string => {
   }
 };
 
+interface Iarr {
+  url: string,
+  key: string,
+}
+
+const arrBase = (url: unknown): string => {
+  const u = String(url || '').trim();
+  return u ? `${u.replace(/\/+$/, '').replace(/\/api\/v3$/, '')}/api/v3` : '';
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const arrGet = async (args: IpluginInputArgs, arr: Iarr, query: string): Promise<any> => {
+  if (!arr.url || !arr.key) return null;
+  try {
+    const res = await args.deps.axios({
+      method: 'get', url: `${arr.url}${query}`, headers: { 'X-Api-Key': arr.key }, timeout: 10000,
+    });
+    return res.data;
+  } catch (err) {
+    args.jobLog(`Sonarr/Radarr request failed: ${(err as Error).message}\n`);
+    return null;
+  }
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const latestImport = (history: any, filter: (record: any) => boolean): string | null => {
+  const records = history && Array.isArray(history.records) ? history.records : history;
+  if (!Array.isArray(records)) return null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let best: any = null;
+  records.forEach((r) => {
+    if (r.eventType !== 'downloadFolderImported' || !filter(r)) return;
+    if (!best || String(r.date) > String(best.date)) best = r;
+  });
+  return best ? best.sourceTitle : null;
+};
+
+const lookUpSourceTitle = async (
+  args: IpluginInputArgs,
+  sonarr: Iarr,
+  radarr: Iarr,
+  filePath: string,
+): Promise<string | null> => {
+  const base = filePath.split('/').pop() || '';
+  if (/S\d{2,4}E\d{2,4}/i.test(base)) {
+    const parsed = await arrGet(args, sonarr, `/parse?path=${encodeURIComponent(filePath)}`);
+    if (parsed && parsed.series && Array.isArray(parsed.episodes) && parsed.episodes.length) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ids = parsed.episodes.map((e: any) => e.id);
+      const history = await arrGet(args, sonarr, `/history/series?seriesId=${parsed.series.id}`);
+      return latestImport(history, (r) => ids.includes(r.episodeId));
+    }
+    return null;
+  }
+  const parsed = await arrGet(args, radarr, `/parse?title=${encodeURIComponent(base.replace(/\.[^.]+$/, ''))}`);
+  if (parsed && parsed.movie && parsed.movie.id) {
+    const history = await arrGet(args, radarr, `/history/movie?movieId=${parsed.movie.id}`);
+    return latestImport(history, () => true);
+  }
+  return null;
+};
+
+const rescan = async (args: IpluginInputArgs, sonarr: Iarr, radarr: Iarr, filePath: string): Promise<void> => {
+  const targets = [
+    {
+      arr: sonarr, list: 'series', cmd: 'RescanSeries', idKey: 'seriesId',
+    },
+    {
+      arr: radarr, list: 'movie', cmd: 'RescanMovie', idKey: 'movieId',
+    },
+  ].filter((t) => t.arr.url && t.arr.key);
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    // eslint-disable-next-line no-await-in-loop
+    const items = await arrGet(args, t.arr, `/${t.list}`);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hit = Array.isArray(items) ? items.find((item: any) => item.path && filePath.startsWith(`${item.path}/`))
+      : null;
+    if (hit) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await args.deps.axios({
+          method: 'post',
+          url: `${t.arr.url}/command`,
+          headers: { 'X-Api-Key': t.arr.key, 'Content-Type': 'application/json' },
+          data: { name: t.cmd, [t.idKey]: hit.id },
+          timeout: 10000,
+        });
+        args.jobLog(`Sent ${t.cmd} for ${hit.title}\n`);
+      } catch (err) {
+        args.jobLog(`${t.cmd} failed: ${(err as Error).message}\n`);
+      }
+      return;
+    }
+  }
+};
+
 const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
   const lib = require('../../../../../methods/lib')();
   // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
   args.inputs = lib.loadDefaultValues(args.inputs, details);
 
   const filePath = args.inputFileObj._id;
+  const sonarr = { url: arrBase(args.inputs.sonarrUrl), key: String(args.inputs.sonarrApiKey).trim() };
+  const radarr = { url: arrBase(args.inputs.radarrUrl), key: String(args.inputs.radarrApiKey).trim() };
+
+  const sourceTitle = args.inputs.lookUpRelease === true
+    ? await lookUpSourceTitle(args, sonarr, radarr, filePath)
+    : null;
+  if (sourceTitle) args.jobLog(`Original release: ${sourceTitle}\n`);
 
   const newBase = buildCleanName(args.inputFileObj as unknown as IfileInfo, {
     template: String(args.inputs.template),
     primaryLanguages: String(args.inputs.primaryLanguages).split(',')
       .map((l) => l.trim().toLowerCase()).filter((l) => l.length > 0),
     unknownGroup: String(args.inputs.unknownGroup).trim(),
+    sourceTitle,
     sniffEncoder: () => (args.inputs.detectEncoder === true ? sniffEncoder(filePath) : 'skip'),
   });
   const newPath = `${filePath.slice(0, filePath.lastIndexOf('/') + 1)}${newBase}`;
@@ -625,6 +791,10 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
     requireSourceDeletion: true,
   });
   args.jobLog(`Renamed to: ${newBase}\n`);
+
+  if (args.inputs.rescan === true) {
+    await rescan(args, sonarr, radarr, newPath);
+  }
 
   return {
     outputFileObj: { ...args.inputFileObj, _id: newPath },
