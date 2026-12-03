@@ -7,12 +7,14 @@ import {
 
 const sampleH264 = require('../../../../../sampleData/media/sampleH264_1.json');
 
-const makeStream = (index: number, extra: Record<string, unknown>): IffmpegCommandStream => ({
+const audio = (index: number, extra: Record<string, unknown>): IffmpegCommandStream => ({
   index,
+  codec_type: 'audio',
   removed: false,
   forceEncoding: false,
   inputArgs: [],
   outputArgs: [],
+  tags: { language: 'eng' },
   ...extra,
 } as unknown as IffmpegCommandStream);
 
@@ -39,13 +41,22 @@ const makeArgs = (
   jobLog: jest.fn(),
 } as Partial<IpluginInputArgs> as IpluginInputArgs);
 
+const run = (stream: Record<string, unknown>, inputs: Record<string, unknown> = {}): string[] => plugin(
+  makeArgs([audio(1, stream)], inputs),
+).variables.ffmpegCommand.streams[0].outputArgs;
+
+const bitrateOf = (args: string[]): string | undefined => {
+  const i = args.indexOf('-b:{outputIndex}');
+  return i === -1 ? undefined : args[i + 1];
+};
+
 describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
-  it('should leave video streams and Opus audio alone', () => {
+  it('should leave video streams alone and not process when everything is copied', () => {
     const args = makeArgs([
-      makeStream(0, { codec_type: 'video', codec_name: 'hevc' }),
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'opus', channels: 2, bit_rate: '500000',
-      }),
+      {
+        index: 0, codec_type: 'video', codec_name: 'hevc', outputArgs: [],
+      } as unknown as IffmpegCommandStream,
+      audio(1, { codec_name: 'aac', channels: 2, bit_rate: '128000' }),
     ]);
     const result = plugin(args);
 
@@ -55,10 +66,8 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
     expect(result.variables.ffmpegCommand.shouldProcess).toBe(false);
   });
 
-  it('should transcode lossless 5.1 to the 5.1 target with a Vorbis layout and mapping family 1', () => {
-    const args = makeArgs([
-      makeStream(1, { codec_type: 'audio', codec_name: 'truehd', channels: 6 }),
-    ]);
+  it('should build the full Opus arguments for lossless 5.1', () => {
+    const args = makeArgs([audio(1, { codec_name: 'truehd', channels: 6 })]);
     const result = plugin(args);
 
     expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
@@ -68,107 +77,82 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
       '-compression_level:{outputIndex}', '10',
       '-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0',
       '-mapping_family:{outputIndex}', '1',
+      '-map_metadata:s:{outputIndex}', '-1',
+      '-metadata:s:{outputIndex}', 'language=eng',
+      '-metadata:s:{outputIndex}', 'title=288kbps',
+      '-metadata:s:{outputIndex}', 'BPS=288000',
     ]);
     expect(result.variables.ffmpegCommand.shouldProcess).toBe(true);
   });
 
-  it('should transcode PCM stereo without a mapping family', () => {
-    const args = makeArgs([
-      makeStream(1, { codec_type: 'audio', codec_name: 'pcm_s24le', channels: 2 }),
-    ]);
-    const result = plugin(args);
-
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
-      '-c:{outputIndex}', 'libopus',
-      '-b:{outputIndex}', '160k',
-      '-vbr:{outputIndex}', 'on',
-      '-compression_level:{outputIndex}', '10',
-    ]);
+  it('should use the lossless stereo bitrate for lossless and DTS stereo', () => {
+    expect(bitrateOf(run({ codec_name: 'pcm_s24le', channels: 2 }))).toBe('160k');
+    expect(bitrateOf(run({ codec_name: 'dts', channels: 2, bit_rate: '768000' }))).toBe('160k');
+    expect(bitrateOf(run({ codec_name: 'flac', channels: 8 }))).toBe('448k');
   });
 
-  it('should copy lossy audio at or below the copy threshold', () => {
-    const args = makeArgs([
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'ac3', channels: 6, bit_rate: '448000',
-      }),
-    ]);
-    const result = plugin(args);
-
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([]);
-    expect(result.variables.ffmpegCommand.shouldProcess).toBe(false);
+  it('should copy lossless and DTS when their switches are off', () => {
+    expect(run({ codec_name: 'flac', channels: 2 }, { transcodeLossless: false })).toEqual([]);
+    expect(run({ codec_name: 'dts', channels: 6 }, { transcodeDts: false })).toEqual([]);
   });
 
-  it('should transcode lossy audio above the copy threshold, reading BPS tags', () => {
-    const args = makeArgs([
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'eac3', channels: 8, tags: { BPS: '1024000' },
-      }),
-    ]);
-    const result = plugin(args);
-
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toContain('448k');
+  it('should apply the default stereo copy thresholds per codec', () => {
+    expect(run({ codec_name: 'aac', channels: 2, bit_rate: '256000' })).toEqual([]);
+    expect(bitrateOf(run({ codec_name: 'aac', channels: 2, bit_rate: '257000' }))).toBe('144k');
+    expect(bitrateOf(run({ codec_name: 'opus', channels: 2, bit_rate: '320000' }))).toBe('144k');
+    expect(run({ codec_name: 'ac3', channels: 2, bit_rate: '320000' })).toEqual([]);
+    expect(bitrateOf(run({ codec_name: 'ac3', channels: 2, bit_rate: '448000' }))).toBe('144k');
+    expect(run({ codec_name: 'eac3', channels: 2, bit_rate: '384000' })).toEqual([]);
+    expect(bitrateOf(run({ codec_name: 'ac4', channels: 2, bit_rate: '400000' }))).toBe('144k');
   });
 
-  it('should copy lossy audio with an unknown bitrate', () => {
-    const args = makeArgs([
-      makeStream(1, { codec_type: 'audio', codec_name: 'aac', channels: 2 }),
-    ]);
-    const result = plugin(args);
-
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([]);
+  it('should apply the default 5.1 and 7.1 copy thresholds per codec', () => {
+    expect(bitrateOf(run({ codec_name: 'aac', channels: 6, bit_rate: '448000' }))).toBe('288k');
+    expect(run({ codec_name: 'ac3', channels: 6, bit_rate: '448000' })).toEqual([]);
+    expect(bitrateOf(run({ codec_name: 'ac3', channels: 6, bit_rate: '640000' }))).toBe('288k');
+    expect(run({ codec_name: 'eac3', channels: 6, tags: { 'BPS-eng': '512000' } })).toEqual([]);
+    expect(run({ codec_name: 'ac3', channels: 8, bit_rate: '576000' })).toEqual([]);
+    expect(bitrateOf(run({ codec_name: 'eac3', channels: 8, bit_rate: '768000' }))).toBe('448k');
   });
 
-  it('should always transcode codecs in the always transcode list', () => {
-    const args = makeArgs([
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'dts', channels: 6, bit_rate: '768000',
-      }),
-      makeStream(2, {
-        codec_type: 'audio', codec_name: 'ac3', channels: 2, bit_rate: '192000',
-      }),
-    ], { alwaysTranscodeCodecs: 'dts, AC3' });
-    const result = plugin(args);
-
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toContain('288k');
-    expect(result.variables.ffmpegCommand.streams[1].outputArgs).toContain('160k');
+  it('should use the Atmos thresholds for E-AC3 Atmos unless switched off', () => {
+    const atmos = {
+      codec_name: 'eac3', channels: 6, bit_rate: '768000', profile: 'Dolby Digital Plus + Dolby Atmos',
+    };
+    expect(run(atmos)).toEqual([]);
+    expect(bitrateOf(run(atmos, { atmosThresholds: false }))).toBe('288k');
   });
 
-  it('should copy Atmos and DTS:X by default and transcode them when disabled', () => {
-    const streams = () => [
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'truehd', channels: 8, profile: 'Dolby TrueHD + Dolby Atmos',
-      }),
-      makeStream(2, {
-        codec_type: 'audio', codec_name: 'dts', channels: 8, profile: 'DTS-HD MA + DTS:X',
-      }),
-    ];
+  it('should transcode TrueHD Atmos like any other lossless stream', () => {
+    expect(bitrateOf(run({ codec_name: 'truehd', channels: 8, profile: 'Dolby TrueHD + Dolby Atmos' })))
+      .toBe('448k');
+  });
 
-    const kept = plugin(makeArgs(streams()));
-    expect(kept.variables.ffmpegCommand.streams[0].outputArgs).toEqual([]);
-    expect(kept.variables.ffmpegCommand.streams[1].outputArgs).toEqual([]);
+  it('should transcode unknown bitrate streams by default and copy them when chosen', () => {
+    expect(bitrateOf(run({ codec_name: 'aac', channels: 2 }))).toBe('192k');
+    expect(bitrateOf(run({ codec_name: 'eac3', channels: 6 }))).toBe('288k');
+    expect(run({ codec_name: 'aac', channels: 2 }, { unknownBitrate: 'copy' })).toEqual([]);
+  });
 
-    const transcoded = plugin(makeArgs(streams(), { keepObjectAudio: false }));
-    expect(transcoded.variables.ffmpegCommand.streams[0].outputArgs).toContain('448k');
-    expect(transcoded.variables.ffmpegCommand.streams[1].outputArgs).toContain('448k');
+  it('should treat 3 to 5 channels as stereo but still remap the layout', () => {
+    const args = run({ codec_name: 'flac', channels: 5 });
+    expect(bitrateOf(args)).toBe('160k');
+    expect(args).toContain('-filter:{outputIndex}');
   });
 
   it('should use custom bitrates and thresholds', () => {
-    const args = makeArgs([
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'aac', channels: 2, bit_rate: '256000',
-      }),
-    ], { stereoCopyThreshold: 192, stereoBitrate: 128 });
-    const result = plugin(args);
+    const inputs = { copyThreshold_base_stereo: 128, lossyStereoBitrate: 96 };
+    expect(bitrateOf(run({ codec_name: 'aac', channels: 2, bit_rate: '192000' }, inputs))).toBe('96k');
+  });
 
-    expect(result.variables.ffmpegCommand.streams[0].outputArgs).toContain('128k');
+  it('should skip the title and BPS tag when switched off', () => {
+    const args = run({ codec_name: 'flac', channels: 2, tags: {} }, { setTitle: false, writeBps: false });
+    expect(args).toContain('language=und');
+    expect(args.some((arg) => arg.startsWith('title=') || arg.startsWith('BPS='))).toBe(false);
   });
 
   it('should skip removed streams', () => {
-    const args = makeArgs([
-      makeStream(1, {
-        codec_type: 'audio', codec_name: 'flac', channels: 2, removed: true,
-      }),
-    ]);
+    const args = makeArgs([audio(1, { codec_name: 'flac', channels: 2, removed: true })]);
     const result = plugin(args);
 
     expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([]);

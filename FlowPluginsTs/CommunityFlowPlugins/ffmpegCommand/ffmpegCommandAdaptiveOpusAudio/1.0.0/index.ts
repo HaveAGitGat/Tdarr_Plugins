@@ -1,24 +1,58 @@
 import { checkFfmpegCommandInit } from '../../../../FlowHelpers/1.0.0/interfaces/flowUtils';
 import {
+  IffmpegCommandStream,
   IpluginDetails,
   IpluginInputArgs,
+  IpluginInputUi,
   IpluginOutputArgs,
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
 
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
+
+const slider = (max: number, displayConditions?: IpluginInputUi['displayConditions']): IpluginInputUi => ({
+  type: 'slider',
+  sliderOptions: { min: 0, max },
+  ...(displayConditions ? { displayConditions } : {}),
+});
+
+const showWhen = (name: string, value: string): IpluginInputUi['displayConditions'] => ({
+  logic: 'AND',
+  sets: [{ logic: 'AND', inputs: [{ name, value, condition: '===' }] }],
+});
+
+type Layout = 'stereo' | 'surround51' | 'surround71';
+type CodecGroup = 'base' | 'ac3' | 'eac3' | 'atmos';
+
+const layoutLabels: Record<Layout, string> = { stereo: 'Stereo', surround51: '5.1', surround71: '7.1' };
+const groupLabels: Record<CodecGroup, string> = {
+  base: 'AAC/MP3/Vorbis/Opus/Other',
+  ac3: 'AC3',
+  eac3: 'E-AC3/AC-4',
+  atmos: 'E-AC3/AC-4 Atmos',
+};
+const defaultCopyThresholds: Record<CodecGroup, Record<Layout, number>> = {
+  base: { stereo: 256, surround51: 384, surround71: 512 },
+  ac3: { stereo: 320, surround51: 448, surround71: 576 },
+  eac3: { stereo: 384, surround51: 512, surround71: 640 },
+  atmos: { stereo: 672, surround51: 832, surround71: 1024 },
+};
+const layouts: Layout[] = ['stereo', 'surround51', 'surround71'];
+const groups: CodecGroup[] = ['base', 'ac3', 'eac3', 'atmos'];
+const thresholdName = (group: CodecGroup, layout: Layout): string => `copyThreshold_${group}_${layout}`;
+
 const details = (): IpluginDetails => ({
   name: 'Adaptive Opus Audio',
   description: `
-  Transcodes audio streams to Opus only when it is worth it, per stream.
+  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.
   \\n\\n
-  - Opus streams are always copied.
-  - Lossless streams and codecs in "Always Transcode Codecs" are transcoded to the target bitrate for their layout.
-  - Other lossy streams are copied when their bitrate is at or below the copy threshold for their layout,
-  otherwise they are transcoded. Lossy streams with an unknown bitrate are copied.
-  - Atmos and DTS:X streams can be left untouched, since Opus cannot keep the object metadata.
+  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.
+  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,
+  otherwise they are transcoded.
+  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.
+  - Streams with an unknown bitrate are transcoded or copied, as chosen.
   \\n\\n
-  Layouts: up to 2 channels is stereo, 3 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings.
-  Video and subtitle streams are not changed.
+  Layouts: 6 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.
+  Bitrates are in kbps. Video and subtitle streams are not changed.
   `,
   style: {
     borderColor: '#6efefc',
@@ -31,87 +65,103 @@ const details = (): IpluginDetails => ({
   icon: '',
   inputs: [
     {
-      label: 'Stereo Target Bitrate (kbps)',
-      name: 'stereoBitrate',
-      type: 'number',
-      defaultValue: '160',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Opus bitrate in kbps for streams with up to 2 channels.',
+      label: 'Transcode Lossless',
+      name: 'transcodeLossless',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: { type: 'switch' },
+      tooltip: 'Always transcode FLAC, ALAC, TrueHD, MLP and PCM streams to Opus. When off, they are copied.',
     },
     {
-      label: '5.1 Target Bitrate (kbps)',
+      label: 'Transcode DTS',
+      name: 'transcodeDts',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: { type: 'switch' },
+      tooltip: 'Always transcode DTS streams (including DTS-HD MA and DTS:X) to Opus. When off, they are copied.',
+    },
+    {
+      label: 'Lossless/DTS Stereo Bitrate',
+      name: 'losslessStereoBitrate',
+      type: 'number',
+      defaultValue: '160',
+      inputUI: slider(512),
+      tooltip: 'Opus bitrate in kbps for lossless and DTS streams with the stereo layout.',
+    },
+    {
+      label: 'Lossy Stereo Bitrate',
+      name: 'lossyStereoBitrate',
+      type: 'number',
+      defaultValue: '144',
+      inputUI: slider(512),
+      tooltip: 'Opus bitrate in kbps for lossy stereo streams above their copy threshold.',
+    },
+    {
+      label: '5.1 Bitrate',
       name: 'surround51Bitrate',
       type: 'number',
       defaultValue: '288',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Opus bitrate in kbps for streams with 3 to 7 channels.',
+      inputUI: slider(1024),
+      tooltip: 'Opus bitrate in kbps for every transcoded 5.1 stream.',
     },
     {
-      label: '7.1 Target Bitrate (kbps)',
+      label: '7.1 Bitrate',
       name: 'surround71Bitrate',
       type: 'number',
       defaultValue: '448',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Opus bitrate in kbps for streams with 8 or more channels.',
+      inputUI: slider(1536),
+      tooltip: 'Opus bitrate in kbps for every transcoded 7.1 stream.',
     },
     {
-      label: 'Stereo Copy Threshold (kbps)',
-      name: 'stereoCopyThreshold',
-      type: 'number',
-      defaultValue: '320',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Lossy stereo streams at or below this bitrate in kbps are copied.',
-    },
-    {
-      label: '5.1 Copy Threshold (kbps)',
-      name: 'surround51CopyThreshold',
-      type: 'number',
-      defaultValue: '448',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Lossy 5.1 streams at or below this bitrate in kbps are copied. 448 keeps standard AC3 5.1.',
-    },
-    {
-      label: '7.1 Copy Threshold (kbps)',
-      name: 'surround71CopyThreshold',
-      type: 'number',
-      defaultValue: '640',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: 'Lossy 7.1 streams at or below this bitrate in kbps are copied.',
-    },
-    {
-      label: 'Always Transcode Codecs',
-      name: 'alwaysTranscodeCodecs',
+      label: 'Unknown Bitrate Streams',
+      name: 'unknownBitrate',
       type: 'string',
-      defaultValue: 'dts',
-      inputUI: {
-        type: 'text',
-      },
-      tooltip: `Comma separated codec names that are always transcoded, whatever their bitrate.
-      Lossless codecs (flac, alac, truehd, mlp, pcm_*) are always transcoded and do not need to be listed.
-      \\nExample:\\n
-      dts,ac3`,
+      defaultValue: 'transcode',
+      inputUI: { type: 'dropdown', options: ['transcode', 'copy'] },
+      tooltip: `What to do with lossy streams whose bitrate is not in the file's metadata.
+      transcode uses the "Unknown Bitrate Stereo Bitrate" for stereo and the 5.1/7.1 bitrates otherwise.`,
     },
     {
-      label: 'Keep Atmos And DTS:X',
-      name: 'keepObjectAudio',
+      label: 'Unknown Bitrate Stereo Bitrate',
+      name: 'unknownStereoBitrate',
+      type: 'number',
+      defaultValue: '192',
+      inputUI: slider(512, showWhen('unknownBitrate', 'transcode')),
+      tooltip: 'Opus bitrate in kbps for stereo streams with an unknown bitrate.',
+    },
+    {
+      label: 'Separate Atmos Copy Thresholds',
+      name: 'atmosThresholds',
       type: 'boolean',
       defaultValue: 'true',
-      inputUI: {
-        type: 'switch',
-      },
-      tooltip: 'Copy streams whose profile or title mentions Atmos or DTS:X instead of transcoding them.',
+      inputUI: { type: 'switch' },
+      tooltip: 'Use the Atmos copy thresholds for E-AC3/AC-4 streams that mention Atmos,'
+        + ' instead of the E-AC3/AC-4 ones.',
+    },
+    ...groups.flatMap((group) => layouts.map((layout) => ({
+      label: `${layoutLabels[layout]} Copy Threshold (${groupLabels[group]})`,
+      name: thresholdName(group, layout),
+      type: 'number' as const,
+      defaultValue: String(defaultCopyThresholds[group][layout]),
+      inputUI: slider(1536, group === 'atmos' ? showWhen('atmosThresholds', 'true') : undefined),
+      tooltip: `${groupLabels[group]} ${layoutLabels[layout]} streams at or below this bitrate in kbps are copied.`,
+    }))),
+    {
+      label: 'Set Title To Bitrate',
+      name: 'setTitle',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: { type: 'switch' },
+      tooltip: 'Set the title of transcoded streams to their new bitrate, for example "288kbps".',
+    },
+    {
+      label: 'Write BPS Tag',
+      name: 'writeBps',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: { type: 'switch' },
+      tooltip: `Write a BPS tag with the new bitrate on transcoded streams, so players like Jellyfin show it.
+      Old stream tags (BPS, DURATION etc.) are always cleared on transcoded streams, keeping the language.`,
     },
   ],
   outputs: [
@@ -123,23 +173,18 @@ const details = (): IpluginDetails => ({
 });
 
 const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
+const dtsCodecs = ['dts', 'dca', 'dts_hd_ma', 'dts-hd_ma'];
 
-const getStreamBitrate = (stream: Record<string, unknown>): number => {
+const getStreamBitrate = (stream: IffmpegCommandStream): number => {
   const tags = (stream.tags || {}) as Record<string, unknown>;
-  const candidates = [stream.bit_rate, tags.BPS, tags['BPS-eng']];
+  const candidates = [stream.bit_rate, tags['BPS-eng'], tags.BPS];
   for (let i = 0; i < candidates.length; i++) {
-    const value = Number(candidates[i]);
-    if (Number.isFinite(value) && value > 0) {
+    const value = parseInt(String(candidates[i] || 0), 10);
+    if (value > 0) {
       return value;
     }
   }
   return 0;
-};
-
-const isObjectAudio = (stream: Record<string, unknown>): boolean => {
-  const tags = (stream.tags || {}) as Record<string, unknown>;
-  const text = `${stream.profile || ''} ${tags.title || ''}`.toLowerCase();
-  return text.includes('atmos') || /dts:?\s?x/.test(text);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -150,21 +195,8 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
 
   checkFfmpegCommandInit(args);
 
-  const targets = {
-    stereo: Number(args.inputs.stereoBitrate),
-    surround51: Number(args.inputs.surround51Bitrate),
-    surround71: Number(args.inputs.surround71Bitrate),
-  };
-  const copyThresholds = {
-    stereo: Number(args.inputs.stereoCopyThreshold),
-    surround51: Number(args.inputs.surround51CopyThreshold),
-    surround71: Number(args.inputs.surround71CopyThreshold),
-  };
-  const alwaysTranscode = String(args.inputs.alwaysTranscodeCodecs)
-    .split(',')
-    .map((codec) => codec.trim().toLowerCase())
-    .filter((codec) => codec.length > 0);
-  const keepObjectAudio = args.inputs.keepObjectAudio === true;
+  const { inputs } = args;
+  const num = (name: string): number => Number(inputs[name]);
 
   args.variables.ffmpegCommand.streams.forEach((stream) => {
     if (stream.codec_type !== 'audio' || stream.removed) {
@@ -172,53 +204,71 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
     }
 
     const codec = String(stream.codec_name || '').toLowerCase();
-    const channels = Number(stream.channels) || 2;
-    let layout: 'stereo' | 'surround51' | 'surround71' = 'stereo';
+    const channels = parseInt(String(stream.channels || 2), 10);
+    let layout: Layout = 'stereo';
     if (channels >= 8) {
       layout = 'surround71';
-    } else if (channels > 2) {
+    } else if (channels >= 6) {
       layout = 'surround51';
     }
-
-    if (codec === 'opus') {
-      args.jobLog(`Stream ${stream.index}: already Opus, copying\n`);
-      return;
-    }
-
-    if (keepObjectAudio && isObjectAudio(stream)) {
-      args.jobLog(`Stream ${stream.index}: Atmos/DTS:X ${codec}, copying\n`);
-      return;
-    }
-
+    const bitrate = getStreamBitrate(stream);
     const isLossless = losslessCodecs.includes(codec) || codec.startsWith('pcm_');
-    const bitrateKbps = getStreamBitrate(stream) / 1000;
-    let transcode = false;
+    const isDts = dtsCodecs.includes(codec);
 
-    if (isLossless || alwaysTranscode.includes(codec)) {
-      transcode = true;
-    } else if (bitrateKbps > copyThresholds[layout]) {
-      transcode = true;
+    let target = 0;
+    let reason = '';
+    if ((isLossless && inputs.transcodeLossless === true) || (isDts && inputs.transcodeDts === true)) {
+      target = layout === 'stereo' ? num('losslessStereoBitrate') : num(`${layout}Bitrate`);
+      reason = 'lossless/DTS';
+    } else if (isLossless || isDts) {
+      reason = 'lossless/DTS transcoding is off';
+    } else if (bitrate === 0) {
+      reason = 'unknown bitrate';
+      if (inputs.unknownBitrate === 'transcode') {
+        target = layout === 'stereo' ? num('unknownStereoBitrate') : num(`${layout}Bitrate`);
+      }
+    } else {
+      let group: CodecGroup = 'base';
+      if (codec === 'ac3') {
+        group = 'ac3';
+      } else if (codec === 'eac3' || codec === 'ac4') {
+        const isAtmos = /atmos/i.test(JSON.stringify(stream));
+        group = isAtmos && inputs.atmosThresholds === true ? 'atmos' : 'eac3';
+      }
+      const threshold = num(thresholdName(group, layout));
+      reason = `${Math.round(bitrate / 1000)}kbps vs ${threshold}kbps ${groupLabels[group]} `
+        + `${layoutLabels[layout]} threshold`;
+      if (bitrate / 1000 > threshold) {
+        target = layout === 'stereo' ? num('lossyStereoBitrate') : num(`${layout}Bitrate`);
+      }
     }
 
-    if (!transcode) {
-      const shown = bitrateKbps > 0 ? `${Math.round(bitrateKbps)}kbps` : 'unknown bitrate';
-      args.jobLog(`Stream ${stream.index}: ${codec} ${channels}ch at ${shown}, copying\n`);
+    if (target <= 0) {
+      args.jobLog(`Audio stream ${stream.index} (${codec}, ${channels}ch): copy (${reason})\n`);
       return;
     }
 
-    args.jobLog(`Stream ${stream.index}: ${codec} ${channels}ch, transcoding to Opus ${targets[layout]}k\n`);
+    args.jobLog(`Audio stream ${stream.index} (${codec}, ${channels}ch): Opus ${target}k (${reason})\n`);
     stream.outputArgs.push(
       '-c:{outputIndex}', 'libopus',
-      '-b:{outputIndex}', `${targets[layout]}k`,
+      '-b:{outputIndex}', `${target}k`,
       '-vbr:{outputIndex}', 'on',
       '-compression_level:{outputIndex}', '10',
     );
     if (channels > 2) {
-      // libopus only accepts the Vorbis channel layouts, so 5.1(side) etc. must be remapped first
-      stream.outputArgs.push(
-        '-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0',
-        '-mapping_family:{outputIndex}', '1',
-      );
+      // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped first
+      stream.outputArgs.push('-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0');
+    }
+    stream.outputArgs.push(
+      '-mapping_family:{outputIndex}', '1',
+      '-map_metadata:s:{outputIndex}', '-1',
+      '-metadata:s:{outputIndex}', `language=${stream.tags?.language || 'und'}`,
+    );
+    if (inputs.setTitle === true) {
+      stream.outputArgs.push('-metadata:s:{outputIndex}', `title=${target}kbps`);
+    }
+    if (inputs.writeBps === true) {
+      stream.outputArgs.push('-metadata:s:{outputIndex}', `BPS=${target * 1000}`);
     }
     // eslint-disable-next-line no-param-reassign
     args.variables.ffmpegCommand.shouldProcess = true;

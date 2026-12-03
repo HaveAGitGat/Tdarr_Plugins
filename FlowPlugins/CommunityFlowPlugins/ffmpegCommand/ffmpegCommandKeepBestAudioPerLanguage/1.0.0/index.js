@@ -5,7 +5,7 @@ var flowUtils_1 = require("../../../../FlowHelpers/1.0.0/interfaces/flowUtils");
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 var details = function () { return ({
     name: 'Keep Best Audio Per Language',
-    description: "\n  Keeps one audio stream per language and removes the rest.\n  The best stream is lossless first (FLAC, ALAC, TrueHD, PCM, DTS-HD MA), then the highest bitrate,\n  then the most channels.\n  \\n\\n\n  Language tags are normalised, so en, eng, de, ger and deu are matched correctly.\n  If no audio stream matches the languages you want to keep, all audio is kept so the file is never left silent.\n  Subtitle and video streams are not changed.\n  ",
+    description: "\n  Keeps one audio stream per language and removes the rest.\n  The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM),\n  otherwise the one with the highest bitrate (the first one wins a tie).\n  \\n\\n\n  Language tags are normalised, so en, eng, de, ger and deu are matched correctly.\n  If no audio stream matches the languages you want to keep, all audio is kept so the file is never left silent.\n  Subtitle and video streams are not changed.\n  ",
     style: {
         borderColor: '#6efefc',
     },
@@ -30,7 +30,7 @@ var details = function () { return ({
             label: 'Keep Untagged Audio',
             name: 'keepUntagged',
             type: 'boolean',
-            defaultValue: 'true',
+            defaultValue: 'false',
             inputUI: {
                 type: 'switch',
             },
@@ -98,30 +98,17 @@ var normaliseLanguage = function (value) {
 var losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
 var isLossless = function (stream) {
     var codec = String(stream.codec_name || '').toLowerCase();
-    var profile = String(stream.profile || '').toLowerCase();
-    return losslessCodecs.includes(codec)
-        || codec.startsWith('pcm_')
-        || (codec === 'dts' && profile.includes('dts-hd ma'));
+    return losslessCodecs.includes(codec) || codec.startsWith('pcm_');
 };
-var getBitrate = function (stream) {
-    var tags = (stream.tags || {});
-    var candidates = [stream.bit_rate, tags.BPS, tags['BPS-eng']];
-    for (var i = 0; i < candidates.length; i++) {
-        var value = Number(candidates[i]);
-        if (Number.isFinite(value) && value > 0) {
-            return value;
-        }
-    }
-    return 0;
-};
+var getBitrate = function (stream) { return parseInt(String(stream.bit_rate || 0), 10) || 0; };
 var isBetter = function (a, b) {
-    if (isLossless(a) !== isLossless(b)) {
-        return isLossless(a);
+    if (isLossless(b)) {
+        return false;
     }
-    if (getBitrate(a) !== getBitrate(b)) {
-        return getBitrate(a) > getBitrate(b);
+    if (isLossless(a)) {
+        return true;
     }
-    return (Number(a.channels) || 0) > (Number(b.channels) || 0);
+    return getBitrate(a) > getBitrate(b);
 };
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) {

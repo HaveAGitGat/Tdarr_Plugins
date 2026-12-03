@@ -61,14 +61,15 @@ describe('ffmpegCommandKeepBestAudioPerLanguage Plugin', () => {
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1]);
   });
 
-  it('should prefer lossless over a higher bitrate lossy stream', () => {
+  it('should prefer the first lossless stream over higher bitrate streams', () => {
     const args = makeArgs([
-      audio(1, 'eng', { codec_name: 'eac3', tags: { language: 'eng', BPS: '1536000' } }),
-      audio(2, 'eng', { codec_name: 'dts', profile: 'DTS-HD MA', bit_rate: '1000000' }),
+      audio(1, 'eng', { codec_name: 'eac3', bit_rate: '1536000' }),
+      audio(2, 'eng', { codec_name: 'flac', bit_rate: '900000' }),
+      audio(3, 'eng', { codec_name: 'truehd', bit_rate: '3000000' }),
     ]);
     const result = plugin(args);
 
-    expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1]);
+    expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1, 3]);
   });
 
   it('should match 2 and 3 letter codes as the same language', () => {
@@ -104,22 +105,22 @@ describe('ffmpegCommandKeepBestAudioPerLanguage Plugin', () => {
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([]);
   });
 
-  it('should keep the best untagged stream by default', () => {
+  it('should remove untagged audio by default when tagged audio is kept', () => {
     const args = makeArgs([
       audio(1, 'eng'),
-      audio(2, undefined, { bit_rate: '128000' }),
-      audio(3, 'und', { bit_rate: '256000' }),
+      audio(2, undefined),
     ]);
     const result = plugin(args);
 
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([2]);
   });
 
-  it('should remove untagged audio when disabled and tagged audio is kept', () => {
+  it('should keep the best untagged stream when enabled', () => {
     const args = makeArgs([
       audio(1, 'eng'),
-      audio(2, undefined),
-    ], { keepUntagged: false });
+      audio(2, undefined, { bit_rate: '128000' }),
+      audio(3, 'und', { bit_rate: '256000' }),
+    ], { keepUntagged: true });
     const result = plugin(args);
 
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([2]);
@@ -135,13 +136,13 @@ describe('ffmpegCommandKeepBestAudioPerLanguage Plugin', () => {
     expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([]);
   });
 
-  it('should use channel count as the tie breaker', () => {
+  it('should keep the first stream on a bitrate tie', () => {
     const args = makeArgs([
       audio(1, 'eng', { bit_rate: '384000', channels: 2 }),
       audio(2, 'eng', { bit_rate: '384000', channels: 6 }),
     ]);
     const result = plugin(args);
 
-    expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([1]);
+    expect(removedIndexes(result.variables.ffmpegCommand.streams)).toEqual([2]);
   });
 });

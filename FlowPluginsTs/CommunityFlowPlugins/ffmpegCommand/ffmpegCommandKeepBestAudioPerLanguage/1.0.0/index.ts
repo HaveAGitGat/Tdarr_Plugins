@@ -11,8 +11,8 @@ const details = (): IpluginDetails => ({
   name: 'Keep Best Audio Per Language',
   description: `
   Keeps one audio stream per language and removes the rest.
-  The best stream is lossless first (FLAC, ALAC, TrueHD, PCM, DTS-HD MA), then the highest bitrate,
-  then the most channels.
+  The best stream is the first lossless one (FLAC, ALAC, TrueHD, MLP, PCM),
+  otherwise the one with the highest bitrate (the first one wins a tie).
   \\n\\n
   Language tags are normalised, so en, eng, de, ger and deu are matched correctly.
   If no audio stream matches the languages you want to keep, all audio is kept so the file is never left silent.
@@ -44,7 +44,7 @@ const details = (): IpluginDetails => ({
       label: 'Keep Untagged Audio',
       name: 'keepUntagged',
       type: 'boolean',
-      defaultValue: 'true',
+      defaultValue: 'false',
       inputUI: {
         type: 'switch',
       },
@@ -116,32 +116,19 @@ const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
 
 const isLossless = (stream: IffmpegCommandStream): boolean => {
   const codec = String(stream.codec_name || '').toLowerCase();
-  const profile = String(stream.profile || '').toLowerCase();
-  return losslessCodecs.includes(codec)
-    || codec.startsWith('pcm_')
-    || (codec === 'dts' && profile.includes('dts-hd ma'));
+  return losslessCodecs.includes(codec) || codec.startsWith('pcm_');
 };
 
-const getBitrate = (stream: IffmpegCommandStream): number => {
-  const tags = (stream.tags || {}) as Record<string, unknown>;
-  const candidates = [stream.bit_rate, tags.BPS, tags['BPS-eng']];
-  for (let i = 0; i < candidates.length; i++) {
-    const value = Number(candidates[i]);
-    if (Number.isFinite(value) && value > 0) {
-      return value;
-    }
-  }
-  return 0;
-};
+const getBitrate = (stream: IffmpegCommandStream): number => parseInt(String(stream.bit_rate || 0), 10) || 0;
 
 const isBetter = (a: IffmpegCommandStream, b: IffmpegCommandStream): boolean => {
-  if (isLossless(a) !== isLossless(b)) {
-    return isLossless(a);
+  if (isLossless(b)) {
+    return false;
   }
-  if (getBitrate(a) !== getBitrate(b)) {
-    return getBitrate(a) > getBitrate(b);
+  if (isLossless(a)) {
+    return true;
   }
-  return (Number(a.channels) || 0) > (Number(b.channels) || 0);
+  return getBitrate(a) > getBitrate(b);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
