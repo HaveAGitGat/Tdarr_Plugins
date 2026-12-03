@@ -62,24 +62,31 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.getEncoder = exports.getBestNvencDevice = exports.hasEncoder = void 0;
 var fs_1 = __importDefault(require("fs"));
 var path_1 = __importDefault(require("path"));
-var getVaapiRenderDevice = function () {
-    var defaultDevice = '/dev/dri/renderD128';
+var defaultVaapiDevice = '/dev/dri/renderD128';
+var getRenderDevices = function () {
     try {
         var driDir_1 = '/dev/dri';
         if (!fs_1.default.existsSync(driDir_1)) {
-            return defaultDevice;
+            return [];
         }
-        var files = fs_1.default.readdirSync(driDir_1);
-        var renderDevices = files
+        return fs_1.default.readdirSync(driDir_1)
             .filter(function (f) { return f.startsWith('renderD'); })
             .sort()
             .map(function (f) { return path_1.default.join(driDir_1, f); });
-        return renderDevices.length > 0 ? renderDevices[0] : defaultDevice;
     }
     catch (err) {
-        return defaultDevice;
+        return [];
     }
 };
+var getVaapiInputArgs = function (device) { return [
+    '-hwaccel',
+    'vaapi',
+    '-hwaccel_device',
+    device,
+    '-hwaccel_output_format',
+    'vaapi',
+]; };
+var vaapiFilter = '-vf format=nv12,hwupload';
 var hasEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function (_b) {
     var spawn, isEnabled, commandArr_1, err_1;
     var ffmpegPath = _b.ffmpegPath, encoder = _b.encoder, inputArgs = _b.inputArgs, outputArgs = _b.outputArgs, filter = _b.filter, args = _b.args;
@@ -153,6 +160,44 @@ var hasEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
     });
 }); };
 exports.hasEncoder = hasEncoder;
+// With more than one render device (e.g. iGPU + dGPU, or a virtual KMS device),
+// the first one is not always able to encode, so use the first device that can.
+var getVaapiRenderDevice = function (targetCodec, args) { return __awaiter(void 0, void 0, void 0, function () {
+    var devices, _i, devices_1, device, works;
+    return __generator(this, function (_a) {
+        switch (_a.label) {
+            case 0:
+                devices = getRenderDevices();
+                if (devices.length <= 1) {
+                    return [2 /*return*/, devices[0] || defaultVaapiDevice];
+                }
+                _i = 0, devices_1 = devices;
+                _a.label = 1;
+            case 1:
+                if (!(_i < devices_1.length)) return [3 /*break*/, 4];
+                device = devices_1[_i];
+                return [4 /*yield*/, (0, exports.hasEncoder)({
+                        ffmpegPath: args.ffmpegPath,
+                        encoder: "".concat(targetCodec, "_vaapi"),
+                        inputArgs: getVaapiInputArgs(device),
+                        outputArgs: [],
+                        filter: vaapiFilter,
+                        args: args,
+                    })];
+            case 2:
+                works = _a.sent();
+                if (works) {
+                    args.jobLog("Using VAAPI render device ".concat(device));
+                    return [2 /*return*/, device];
+                }
+                _a.label = 3;
+            case 3:
+                _i++;
+                return [3 /*break*/, 1];
+            case 4: return [2 /*return*/, devices[0]];
+        }
+    });
+}); };
 // credit to UNCode101 for this
 var getBestNvencDevice = function (_a) {
     var args = _a.args, nvencDevice = _a.nvencDevice;
@@ -225,25 +270,19 @@ var encoderFilter = function (encoder, targetCodec) {
     return false;
 };
 var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function (_b) {
-    var supportedGpuEncoders, vaapiDevice, vaapiInputArgs, vaapiFilter, gpuEncoders, filteredGpuEncoders, idx, _i, filteredGpuEncoders_1, gpuEncoder, _c, enabledDevices, res;
+    var supportedGpuEncoders, vaapiInputArgs, _c, gpuEncoders, filteredGpuEncoders, idx, _i, filteredGpuEncoders_1, gpuEncoder, _d, enabledDevices, res;
     var targetCodec = _b.targetCodec, hardwareEncoding = _b.hardwareEncoding, hardwareType = _b.hardwareType, args = _b.args;
-    return __generator(this, function (_d) {
-        switch (_d.label) {
+    return __generator(this, function (_e) {
+        switch (_e.label) {
             case 0:
                 supportedGpuEncoders = ['hevc', 'h264', 'av1'];
                 if (!(args.workerType
                     && args.workerType.includes('gpu')
-                    && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec)))) return [3 /*break*/, 5];
-                vaapiDevice = getVaapiRenderDevice();
-                vaapiInputArgs = [
-                    '-hwaccel',
-                    'vaapi',
-                    '-hwaccel_device',
-                    vaapiDevice,
-                    '-hwaccel_output_format',
-                    'vaapi',
-                ];
-                vaapiFilter = '-vf format=nv12,hwupload';
+                    && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec)))) return [3 /*break*/, 6];
+                _c = getVaapiInputArgs;
+                return [4 /*yield*/, getVaapiRenderDevice(targetCodec, args)];
+            case 1:
+                vaapiInputArgs = _c.apply(void 0, [_e.sent()]);
                 gpuEncoders = [
                     {
                         encoder: 'hevc_nvenc',
@@ -391,12 +430,12 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                 }
                 args.jobLog(JSON.stringify({ filteredGpuEncoders: filteredGpuEncoders }));
                 _i = 0, filteredGpuEncoders_1 = filteredGpuEncoders;
-                _d.label = 1;
-            case 1:
-                if (!(_i < filteredGpuEncoders_1.length)) return [3 /*break*/, 4];
+                _e.label = 2;
+            case 2:
+                if (!(_i < filteredGpuEncoders_1.length)) return [3 /*break*/, 5];
                 gpuEncoder = filteredGpuEncoders_1[_i];
                 // eslint-disable-next-line no-await-in-loop
-                _c = gpuEncoder;
+                _d = gpuEncoder;
                 return [4 /*yield*/, (0, exports.hasEncoder)({
                         ffmpegPath: args.ffmpegPath,
                         encoder: gpuEncoder.encoder,
@@ -405,14 +444,14 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                         filter: gpuEncoder.filter,
                         args: args,
                     })];
-            case 2:
-                // eslint-disable-next-line no-await-in-loop
-                _c.enabled = _d.sent();
-                _d.label = 3;
             case 3:
-                _i++;
-                return [3 /*break*/, 1];
+                // eslint-disable-next-line no-await-in-loop
+                _d.enabled = _e.sent();
+                _e.label = 4;
             case 4:
+                _i++;
+                return [3 /*break*/, 2];
+            case 5:
                 enabledDevices = filteredGpuEncoders.filter(function (device) { return device.enabled === true; });
                 args.jobLog(JSON.stringify({ enabledDevices: enabledDevices }));
                 if (enabledDevices.length > 0) {
@@ -431,8 +470,8 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                             enabledDevices: enabledDevices,
                         }];
                 }
-                return [3 /*break*/, 6];
-            case 5:
+                return [3 /*break*/, 7];
+            case 6:
                 if (!hardwareEncoding) {
                     args.jobLog('Hardware encoding is disabled in plugin input options');
                 }
@@ -442,8 +481,8 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                 if (!supportedGpuEncoders.includes(targetCodec)) {
                     args.jobLog("Target codec ".concat(targetCodec, " is not supported for GPU encoding"));
                 }
-                _d.label = 6;
-            case 6:
+                _e.label = 7;
+            case 7:
                 if (targetCodec === 'hevc') {
                     return [2 /*return*/, {
                             encoder: 'libx265',
