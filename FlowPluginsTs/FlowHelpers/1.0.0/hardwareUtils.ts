@@ -2,23 +2,33 @@ import fs from 'fs';
 import path from 'path';
 import { IpluginInputArgs } from './interfaces/interfaces';
 
-const getVaapiRenderDevice = (): string => {
-  const defaultDevice = '/dev/dri/renderD128';
+const defaultVaapiDevice = '/dev/dri/renderD128';
+
+const getRenderDevices = (): string[] => {
   try {
     const driDir = '/dev/dri';
     if (!fs.existsSync(driDir)) {
-      return defaultDevice;
+      return [];
     }
-    const files = fs.readdirSync(driDir);
-    const renderDevices = files
+    return fs.readdirSync(driDir)
       .filter((f) => f.startsWith('renderD'))
       .sort()
       .map((f) => path.join(driDir, f));
-    return renderDevices.length > 0 ? renderDevices[0] : defaultDevice;
   } catch (err) {
-    return defaultDevice;
+    return [];
   }
 };
+
+const getVaapiInputArgs = (device: string): string[] => [
+  '-hwaccel',
+  'vaapi',
+  '-hwaccel_device',
+  device,
+  '-hwaccel_output_format',
+  'vaapi',
+];
+
+const vaapiFilter = '-vf format=nv12,hwupload';
 
 export const hasEncoder = async ({
   ffmpegPath,
@@ -99,6 +109,32 @@ export const hasEncoder = async ({
   }
 
   return isEnabled;
+};
+
+// With more than one render device (e.g. iGPU + dGPU, or a virtual KMS device),
+// the first one is not always able to encode, so use the first device that can.
+const getVaapiRenderDevice = async (targetCodec: string, args: IpluginInputArgs): Promise<string> => {
+  const devices = getRenderDevices();
+  if (devices.length <= 1) {
+    return devices[0] || defaultVaapiDevice;
+  }
+  // eslint-disable-next-line no-restricted-syntax
+  for (const device of devices) {
+    // eslint-disable-next-line no-await-in-loop
+    const works = await hasEncoder({
+      ffmpegPath: args.ffmpegPath,
+      encoder: `${targetCodec}_vaapi`,
+      inputArgs: getVaapiInputArgs(device),
+      outputArgs: [],
+      filter: vaapiFilter,
+      args,
+    });
+    if (works) {
+      args.jobLog(`Using VAAPI render device ${device}`);
+      return device;
+    }
+  }
+  return devices[0];
 };
 
 interface IgpuEncoder {
@@ -211,16 +247,7 @@ export const getEncoder = async ({
     args.workerType
     && args.workerType.includes('gpu')
     && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec))) {
-    const vaapiDevice = getVaapiRenderDevice();
-    const vaapiInputArgs = [
-      '-hwaccel',
-      'vaapi',
-      '-hwaccel_device',
-      vaapiDevice,
-      '-hwaccel_output_format',
-      'vaapi',
-    ];
-    const vaapiFilter = '-vf format=nv12,hwupload';
+    const vaapiInputArgs = getVaapiInputArgs(await getVaapiRenderDevice(targetCodec, args));
 
     const gpuEncoders: IgpuEncoder[] = [
       {
