@@ -171,8 +171,21 @@ const details = (): IpluginDetails => ({
 });
 
 const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
-const vorbisLayouts: Record<number, string> = {
-  3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1',
+// libopus (mapping family 1) only accepts the Vorbis channel layouts. Other layouts are remapped to the
+// smallest Vorbis layout that keeps every channel, with an LFE channel when the source has one.
+const vorbisLayout = (channels: number, sourceLayout: string): string => {
+  const layout = sourceLayout.toLowerCase();
+  if (['3.0', 'quad', '5.0', '5.1', '6.1', '7.1'].includes(layout)) return layout;
+  // without a known layout, 6 and 8 channels are almost always 5.1 and 7.1
+  const hasLfe = layout ? /\.1/.test(layout) || layout.includes('lfe') : channels === 6 || channels >= 8;
+  if (hasLfe) {
+    if (channels >= 8) return '7.1';
+    return channels === 7 ? '6.1' : '5.1';
+  }
+  if (channels <= 3) return '3.0';
+  if (channels === 4) return 'quad';
+  if (channels === 5) return '5.0';
+  return channels === 6 ? '6.1' : '7.1';
 };
 const dtsCodecs = ['dts', 'dca', 'dts_hd_ma', 'dts-hd_ma'];
 
@@ -257,9 +270,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
       '-compression_level:{outputIndex}', '10',
     );
     if (channels > 2) {
-      // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped
-      // to the Vorbis layout with the same channel count
-      const layoutName = vorbisLayouts[Math.min(channels, 8)];
+      const layoutName = vorbisLayout(channels, String(stream.channel_layout || ''));
       stream.outputArgs.push('-filter:{outputIndex}', `aformat=channel_layouts=${layoutName}`);
     }
     stream.outputArgs.push(

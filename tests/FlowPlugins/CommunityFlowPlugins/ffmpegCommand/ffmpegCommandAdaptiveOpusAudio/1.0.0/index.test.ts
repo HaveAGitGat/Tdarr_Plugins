@@ -140,15 +140,22 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
     expect(args).toContain('-filter:{outputIndex}');
   });
 
-  it('should remap to the Vorbis layout with the same channel count', () => {
-    const filterOf = (channels: number): string => {
-      const args = run({ codec_name: 'flac', channels });
+  it('should remap to the smallest Vorbis layout that keeps every channel', () => {
+    const filterOf = (channels: number, layout?: string): string => {
+      const args = run({ codec_name: 'flac', channels, channel_layout: layout });
       return args[args.indexOf('-filter:{outputIndex}') + 1];
     };
-    expect(filterOf(3)).toBe('aformat=channel_layouts=3.0');
-    expect(filterOf(4)).toBe('aformat=channel_layouts=quad');
+    expect(filterOf(5, '4.1')).toBe('aformat=channel_layouts=5.1');
+    expect(filterOf(5, '5.0(side)')).toBe('aformat=channel_layouts=5.0');
+    expect(filterOf(6, '5.1(side)')).toBe('aformat=channel_layouts=5.1');
+    expect(filterOf(3, '2.1')).toBe('aformat=channel_layouts=5.1');
+    expect(filterOf(4, '4.0')).toBe('aformat=channel_layouts=quad');
+    expect(filterOf(6, '6.0')).toBe('aformat=channel_layouts=6.1');
+    expect(filterOf(7, '6.1(back)')).toBe('aformat=channel_layouts=6.1');
+    expect(filterOf(8, '7.1(wide)')).toBe('aformat=channel_layouts=7.1');
+    expect(filterOf(8, '7.1')).toBe('aformat=channel_layouts=7.1');
     expect(filterOf(5)).toBe('aformat=channel_layouts=5.0');
-    expect(filterOf(7)).toBe('aformat=channel_layouts=6.1');
+    expect(filterOf(6)).toBe('aformat=channel_layouts=5.1');
     expect(filterOf(8)).toBe('aformat=channel_layouts=7.1');
     expect(run({ codec_name: 'flac', channels: 2 })).not.toContain('-filter:{outputIndex}');
   });
