@@ -55,7 +55,7 @@ var fileMoveOrCopy_1 = __importDefault(require("../../../../FlowHelpers/1.0.0/fi
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 /* eslint-disable no-template-curly-in-string */
 var details = function () { return ({
-    name: 'Clean Media Filename',
+    name: 'Clean Media Renames',
     description: "\n  Rebuilds a messy release filename into a clean one, for example\n  \"Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\" becomes\n  \"Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv\".\n  Source, resolution, HDR, video codec, audio, repack, version, edition and release group are read from the\n  filename and the file itself, and put back in the order set by the template.\n  Use it after Replace Original File, so the original file is renamed.\n  Sonarr/Radarr are optional: they are used to find the original release name and to rescan after renaming.\n  ",
     style: {
         borderColor: 'green',

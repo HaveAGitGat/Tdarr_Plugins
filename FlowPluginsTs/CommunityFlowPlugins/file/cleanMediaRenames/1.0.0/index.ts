@@ -8,7 +8,7 @@ import {
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 /* eslint-disable no-template-curly-in-string */
 const details = (): IpluginDetails => ({
-  name: 'Clean Media Filename',
+  name: 'Clean Media Renames',
   description: `
   Rebuilds a messy release filename into a clean one, for example
   "Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv" becomes

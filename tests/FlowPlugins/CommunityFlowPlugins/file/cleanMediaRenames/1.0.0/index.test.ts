@@ -9,7 +9,7 @@ jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/fileMoveOrCopy', ()
 }));
 
 import { buildCleanName, plugin } from
-  '../../../../../../FlowPluginsTs/CommunityFlowPlugins/file/cleanMediaFilename/1.0.0/index';
+  '../../../../../../FlowPluginsTs/CommunityFlowPlugins/file/cleanMediaRenames/1.0.0/index';
 
 const template = '${title} (${year}) [${version}] (${notes}) '
   + '(${audioLanguages} ${sourceResolution} ${repack} ${hdr} ${videoCodec} ${audioCodec} - ${releaseGroup})';
@@ -39,7 +39,7 @@ const clean = (
   },
 );
 
-describe('cleanMediaFilename buildCleanName', () => {
+describe('cleanMediaRenames buildCleanName', () => {
   it('should leave already clean names unchanged', () => {
     const names = [
       'Night Harbor - S03E03 - eps3 2 relay.so (WEBDL-1080p H.264 DDP 5.1 - GRPA).mkv',
@@ -119,7 +119,7 @@ describe('cleanMediaFilename buildCleanName', () => {
   });
 });
 
-describe('cleanMediaFilename plugin', () => {
+describe('cleanMediaRenames plugin', () => {
   const makeArgs = (fileName: string, inputs: Record<string, unknown> = {}): IpluginInputArgs => ({
     inputs: { detectEncoder: false, ...inputs },
     variables: {} as IpluginInputArgs['variables'],
