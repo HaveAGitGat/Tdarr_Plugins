@@ -75,7 +75,7 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
       '-b:{outputIndex}', '288k',
       '-vbr:{outputIndex}', 'on',
       '-compression_level:{outputIndex}', '10',
-      '-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0',
+      '-filter:{outputIndex}', 'aformat=channel_layouts=5.1',
       '-mapping_family:{outputIndex}', '1',
       '-map_metadata:s:{outputIndex}', '-1',
       '-metadata:s:{outputIndex}', 'language=eng',
@@ -138,6 +138,19 @@ describe('ffmpegCommandAdaptiveOpusAudio Plugin', () => {
     const args = run({ codec_name: 'flac', channels: 4 });
     expect(bitrateOf(args)).toBe('160k');
     expect(args).toContain('-filter:{outputIndex}');
+  });
+
+  it('should remap to the Vorbis layout with the same channel count', () => {
+    const filterOf = (channels: number): string => {
+      const args = run({ codec_name: 'flac', channels });
+      return args[args.indexOf('-filter:{outputIndex}') + 1];
+    };
+    expect(filterOf(3)).toBe('aformat=channel_layouts=3.0');
+    expect(filterOf(4)).toBe('aformat=channel_layouts=quad');
+    expect(filterOf(5)).toBe('aformat=channel_layouts=5.0');
+    expect(filterOf(7)).toBe('aformat=channel_layouts=6.1');
+    expect(filterOf(8)).toBe('aformat=channel_layouts=7.1');
+    expect(run({ codec_name: 'flac', channels: 2 })).not.toContain('-filter:{outputIndex}');
   });
 
   it('should treat 5 channels as 5.1', () => {

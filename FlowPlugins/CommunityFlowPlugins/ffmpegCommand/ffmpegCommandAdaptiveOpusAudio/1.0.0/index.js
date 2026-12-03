@@ -164,6 +164,9 @@ var details = function () { return ({
 }); };
 exports.details = details;
 var losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
+var vorbisLayouts = {
+    3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1',
+};
 var dtsCodecs = ['dts', 'dca', 'dts_hd_ma', 'dts-hd_ma'];
 var getStreamBitrate = function (stream) {
     var tags = (stream.tags || {});
@@ -239,8 +242,10 @@ var plugin = function (args) {
         args.jobLog("Audio stream ".concat(stream.index, " (").concat(codec, ", ").concat(channels, "ch): Opus ").concat(target, "k (").concat(reason, ")\n"));
         stream.outputArgs.push('-c:{outputIndex}', 'libopus', '-b:{outputIndex}', "".concat(target, "k"), '-vbr:{outputIndex}', 'on', '-compression_level:{outputIndex}', '10');
         if (channels > 2) {
-            // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped first
-            stream.outputArgs.push('-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0');
+            // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped
+            // to the Vorbis layout with the same channel count
+            var layoutName = vorbisLayouts[Math.min(channels, 8)];
+            stream.outputArgs.push('-filter:{outputIndex}', "aformat=channel_layouts=".concat(layoutName));
         }
         stream.outputArgs.push('-mapping_family:{outputIndex}', '1', '-map_metadata:s:{outputIndex}', '-1', '-metadata:s:{outputIndex}', "language=".concat(((_a = stream.tags) === null || _a === void 0 ? void 0 : _a.language) || 'und'));
         if (inputs.setTitle === true) {

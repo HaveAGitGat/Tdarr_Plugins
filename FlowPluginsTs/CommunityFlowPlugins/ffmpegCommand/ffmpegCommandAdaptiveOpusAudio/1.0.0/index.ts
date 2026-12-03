@@ -171,6 +171,9 @@ const details = (): IpluginDetails => ({
 });
 
 const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
+const vorbisLayouts: Record<number, string> = {
+  3: '3.0', 4: 'quad', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1',
+};
 const dtsCodecs = ['dts', 'dca', 'dts_hd_ma', 'dts-hd_ma'];
 
 const getStreamBitrate = (stream: IffmpegCommandStream): number => {
@@ -254,8 +257,10 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
       '-compression_level:{outputIndex}', '10',
     );
     if (channels > 2) {
-      // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped first
-      stream.outputArgs.push('-filter:{outputIndex}', 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0');
+      // libopus only accepts the Vorbis channel layouts, so layouts like 5.1(side) are remapped
+      // to the Vorbis layout with the same channel count
+      const layoutName = vorbisLayouts[Math.min(channels, 8)];
+      stream.outputArgs.push('-filter:{outputIndex}', `aformat=channel_layouts=${layoutName}`);
     }
     stream.outputArgs.push(
       '-mapping_family:{outputIndex}', '1',
