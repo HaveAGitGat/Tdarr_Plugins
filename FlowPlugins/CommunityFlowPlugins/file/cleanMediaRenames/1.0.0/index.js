@@ -56,7 +56,7 @@ var fileMoveOrCopy_1 = __importDefault(require("../../../../FlowHelpers/1.0.0/fi
 /* eslint-disable no-template-curly-in-string */
 var details = function () { return ({
     name: 'Clean Media Renames',
-    description: "\n  Rebuilds a messy release filename into a clean one, for example\n  \"Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\" becomes\n  \"Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv\".\n  Source, resolution, HDR, video codec, audio, repack, version, edition and release group are read from the\n  filename and the file itself, and put back in the order set by the template.\n  Use it after Replace Original File, so the original file is renamed.\n  Sonarr/Radarr are optional: they are used to find the original release name and to rescan after renaming.\n  ",
+    description: "\n  Rebuilds a messy release filename into a clean one, for example\n  \"Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\" becomes\n  \"Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv\".\n  Source, resolution, HDR, video codec, audio, repack, version, edition and release group are read from the\n  filename and the file itself, and put back in the order set by the template.\n  Use it after Replace Original File, so the original file is renamed.\n  If Sonarr or Radarr manage the library, Apply Radarr Or Sonarr Naming Policy can rename it instead.\n  Add Notify Radarr Or Sonarr after this plugin if they need to rescan.\n  ",
     style: {
         borderColor: 'green',
     },
@@ -107,66 +107,6 @@ var details = function () { return ({
                 type: 'switch',
             },
             tooltip: "Read the first 32 MB of the file to check if it was encoded with x264 or x265.\n      If not, the generic codec name (H.264, HEVC) is used, so re-encoded files are not labelled x265.",
-        },
-        {
-            label: 'Sonarr URL',
-            name: 'sonarrUrl',
-            type: 'string',
-            defaultValue: '',
-            inputUI: {
-                type: 'text',
-            },
-            tooltip: 'Optional, e.g. http://192.168.1.10:8989. Leave empty to skip Sonarr.',
-        },
-        {
-            label: 'Sonarr API Key',
-            name: 'sonarrApiKey',
-            type: 'string',
-            defaultValue: '',
-            inputUI: {
-                type: 'text',
-            },
-            tooltip: 'Sonarr > Settings > General > Security.',
-        },
-        {
-            label: 'Radarr URL',
-            name: 'radarrUrl',
-            type: 'string',
-            defaultValue: '',
-            inputUI: {
-                type: 'text',
-            },
-            tooltip: 'Optional, e.g. http://192.168.1.10:7878. Leave empty to skip Radarr.',
-        },
-        {
-            label: 'Radarr API Key',
-            name: 'radarrApiKey',
-            type: 'string',
-            defaultValue: '',
-            inputUI: {
-                type: 'text',
-            },
-            tooltip: 'Radarr > Settings > General > Security.',
-        },
-        {
-            label: 'Look Up Release Name',
-            name: 'lookUpRelease',
-            type: 'boolean',
-            defaultValue: 'true',
-            inputUI: {
-                type: 'switch',
-            },
-            tooltip: "Ask Sonarr/Radarr for the original release name from their import history,\n      to find the original video codec (x264, x265...) when the filename has none.",
-        },
-        {
-            label: 'Rescan After Rename',
-            name: 'rescan',
-            type: 'boolean',
-            defaultValue: 'true',
-            inputUI: {
-                type: 'switch',
-            },
-            tooltip: 'Tell Sonarr/Radarr to rescan the series or movie after renaming.',
         },
         {
             label: 'Dry Run',
@@ -381,7 +321,7 @@ var buildCleanName = function (fileObj, opts) {
     var videoCodecTag = '';
     if (codecFamily) {
         var generic = CODEC_GENERIC[codecFamily];
-        var orig = findCodecToken(base) || findCodecToken(opts.sourceTitle);
+        var orig = findCodecToken(base);
         var sniffed = (!orig || orig === 'x264' || orig === 'x265') ? opts.sniffEncoder() : 'skip';
         var encoderInStream = sniffed === 'x264' || sniffed === 'x265';
         if (orig) {
@@ -686,161 +626,20 @@ var sniffEncoder = function (filePath) {
         return 'unreadable';
     }
 };
-var arrBase = function (url) {
-    var u = String(url || '').trim();
-    return u ? "".concat(u.replace(/\/+$/, '').replace(/\/api\/v3$/, ''), "/api/v3") : '';
-};
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-var arrGet = function (args, arr, query) { return __awaiter(void 0, void 0, void 0, function () {
-    var res, err_1;
-    return __generator(this, function (_a) {
-        switch (_a.label) {
-            case 0:
-                if (!arr.url || !arr.key)
-                    return [2 /*return*/, null];
-                _a.label = 1;
-            case 1:
-                _a.trys.push([1, 3, , 4]);
-                return [4 /*yield*/, args.deps.axios({
-                        method: 'get', url: "".concat(arr.url).concat(query), headers: { 'X-Api-Key': arr.key }, timeout: 10000,
-                    })];
-            case 2:
-                res = _a.sent();
-                return [2 /*return*/, res.data];
-            case 3:
-                err_1 = _a.sent();
-                args.jobLog("Sonarr/Radarr request failed: ".concat(err_1.message, "\n"));
-                return [2 /*return*/, null];
-            case 4: return [2 /*return*/];
-        }
-    });
-}); };
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-var latestImport = function (history, filter) {
-    var records = history && Array.isArray(history.records) ? history.records : history;
-    if (!Array.isArray(records))
-        return null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    var best = null;
-    records.forEach(function (r) {
-        if (r.eventType !== 'downloadFolderImported' || !filter(r))
-            return;
-        if (!best || String(r.date) > String(best.date))
-            best = r;
-    });
-    return best ? best.sourceTitle : null;
-};
-var lookUpSourceTitle = function (args, sonarr, radarr, filePath) { return __awaiter(void 0, void 0, void 0, function () {
-    var base, parsed_1, ids_1, history_1, parsed, history_2;
-    return __generator(this, function (_a) {
-        switch (_a.label) {
-            case 0:
-                base = filePath.split('/').pop() || '';
-                if (!/S\d{2,4}E\d{2,4}/i.test(base)) return [3 /*break*/, 4];
-                return [4 /*yield*/, arrGet(args, sonarr, "/parse?path=".concat(encodeURIComponent(filePath)))];
-            case 1:
-                parsed_1 = _a.sent();
-                if (!(parsed_1 && parsed_1.series && Array.isArray(parsed_1.episodes) && parsed_1.episodes.length)) return [3 /*break*/, 3];
-                ids_1 = parsed_1.episodes.map(function (e) { return e.id; });
-                return [4 /*yield*/, arrGet(args, sonarr, "/history/series?seriesId=".concat(parsed_1.series.id))];
-            case 2:
-                history_1 = _a.sent();
-                return [2 /*return*/, latestImport(history_1, function (r) { return ids_1.includes(r.episodeId); })];
-            case 3: return [2 /*return*/, null];
-            case 4: return [4 /*yield*/, arrGet(args, radarr, "/parse?title=".concat(encodeURIComponent(base.replace(/\.[^.]+$/, ''))))];
-            case 5:
-                parsed = _a.sent();
-                if (!(parsed && parsed.movie && parsed.movie.id)) return [3 /*break*/, 7];
-                return [4 /*yield*/, arrGet(args, radarr, "/history/movie?movieId=".concat(parsed.movie.id))];
-            case 6:
-                history_2 = _a.sent();
-                return [2 /*return*/, latestImport(history_2, function () { return true; })];
-            case 7: return [2 /*return*/, null];
-        }
-    });
-}); };
-var rescan = function (args, sonarr, radarr, filePath) { return __awaiter(void 0, void 0, void 0, function () {
-    var targets, i, t, items, hit, err_2;
-    var _a;
-    return __generator(this, function (_b) {
-        switch (_b.label) {
-            case 0:
-                targets = [
-                    {
-                        arr: sonarr, list: 'series', cmd: 'RescanSeries', idKey: 'seriesId',
-                    },
-                    {
-                        arr: radarr, list: 'movie', cmd: 'RescanMovie', idKey: 'movieId',
-                    },
-                ].filter(function (t) { return t.arr.url && t.arr.key; });
-                i = 0;
-                _b.label = 1;
-            case 1:
-                if (!(i < targets.length)) return [3 /*break*/, 8];
-                t = targets[i];
-                return [4 /*yield*/, arrGet(args, t.arr, "/".concat(t.list))];
-            case 2:
-                items = _b.sent();
-                hit = Array.isArray(items) ? items.find(function (item) { return item.path && filePath.startsWith("".concat(item.path, "/")); })
-                    : null;
-                if (!hit) return [3 /*break*/, 7];
-                _b.label = 3;
-            case 3:
-                _b.trys.push([3, 5, , 6]);
-                // eslint-disable-next-line no-await-in-loop
-                return [4 /*yield*/, args.deps.axios({
-                        method: 'post',
-                        url: "".concat(t.arr.url, "/command"),
-                        headers: { 'X-Api-Key': t.arr.key, 'Content-Type': 'application/json' },
-                        data: (_a = { name: t.cmd }, _a[t.idKey] = hit.id, _a),
-                        timeout: 10000,
-                    })];
-            case 4:
-                // eslint-disable-next-line no-await-in-loop
-                _b.sent();
-                args.jobLog("Sent ".concat(t.cmd, " for ").concat(hit.title, "\n"));
-                return [3 /*break*/, 6];
-            case 5:
-                err_2 = _b.sent();
-                args.jobLog("".concat(t.cmd, " failed: ").concat(err_2.message, "\n"));
-                return [3 /*break*/, 6];
-            case 6: return [2 /*return*/];
-            case 7:
-                i++;
-                return [3 /*break*/, 1];
-            case 8: return [2 /*return*/];
-        }
-    });
-}); };
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
-    var lib, filePath, sonarr, radarr, sourceTitle, _a, newBase, newPath;
-    return __generator(this, function (_b) {
-        switch (_b.label) {
+    var lib, filePath, newBase, newPath;
+    return __generator(this, function (_a) {
+        switch (_a.label) {
             case 0:
                 lib = require('../../../../../methods/lib')();
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
                 filePath = args.inputFileObj._id;
-                sonarr = { url: arrBase(args.inputs.sonarrUrl), key: String(args.inputs.sonarrApiKey).trim() };
-                radarr = { url: arrBase(args.inputs.radarrUrl), key: String(args.inputs.radarrApiKey).trim() };
-                if (!(args.inputs.lookUpRelease === true)) return [3 /*break*/, 2];
-                return [4 /*yield*/, lookUpSourceTitle(args, sonarr, radarr, filePath)];
-            case 1:
-                _a = _b.sent();
-                return [3 /*break*/, 3];
-            case 2:
-                _a = null;
-                _b.label = 3;
-            case 3:
-                sourceTitle = _a;
-                if (sourceTitle)
-                    args.jobLog("Original release: ".concat(sourceTitle, "\n"));
                 newBase = buildCleanName(args.inputFileObj, {
                     template: String(args.inputs.template),
                     primaryLanguages: String(args.inputs.primaryLanguages).split(',')
                         .map(function (l) { return l.trim().toLowerCase(); }).filter(function (l) { return l.length > 0; }),
                     unknownGroup: String(args.inputs.unknownGroup).trim(),
-                    sourceTitle: sourceTitle,
                     sniffEncoder: function () { return (args.inputs.detectEncoder === true ? sniffEncoder(filePath) : 'skip'); },
                 });
                 newPath = "".concat(filePath.slice(0, filePath.lastIndexOf('/') + 1)).concat(newBase);
@@ -859,19 +658,14 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                         args: args,
                         requireSourceDeletion: true,
                     })];
-            case 4:
-                _b.sent();
+            case 1:
+                _a.sent();
                 args.jobLog("Renamed to: ".concat(newBase, "\n"));
-                if (!(args.inputs.rescan === true)) return [3 /*break*/, 6];
-                return [4 /*yield*/, rescan(args, sonarr, radarr, newPath)];
-            case 5:
-                _b.sent();
-                _b.label = 6;
-            case 6: return [2 /*return*/, {
-                    outputFileObj: __assign(__assign({}, args.inputFileObj), { _id: newPath }),
-                    outputNumber: 1,
-                    variables: args.variables,
-                }];
+                return [2 /*return*/, {
+                        outputFileObj: __assign(__assign({}, args.inputFileObj), { _id: newPath }),
+                        outputNumber: 1,
+                        variables: args.variables,
+                    }];
         }
     });
 }); };

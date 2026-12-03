@@ -33,7 +33,6 @@ const clean = (
     template,
     primaryLanguages: ['eng', 'swe'],
     unknownGroup: 'UnknownGroup',
-    sourceTitle: null,
     sniffEncoder: () => 'none',
     ...options,
   },
@@ -118,14 +117,6 @@ describe('cleanMediaRenames buildCleanName', () => {
     expect(clean(name, [video('hevc'), audio('aac', 2, 'eng')], { sniffEncoder: () => 'none' }))
       .toBe('Movie (2020) (Bluray-1080p HEVC - Group).mkv');
   });
-
-  it('should take the codec from the Sonarr/Radarr release name when the filename has none', () => {
-    expect(clean(
-      'Movie (2020) (Bluray-1080p - Group).mkv',
-      [video('hevc'), audio('aac', 2, 'eng')],
-      { sourceTitle: 'Movie.2020.1080p.BluRay.x265-Group', sniffEncoder: () => 'x265' },
-    )).toBe('Movie (2020) (Bluray-1080p x265 - Group).mkv');
-  });
 });
 
 describe('cleanMediaRenames plugin', () => {
@@ -138,7 +129,6 @@ describe('cleanMediaRenames plugin', () => {
       ffProbeData: { streams: [video(), audio('eac3', 6, 'eng')] },
     },
     jobLog: jest.fn(),
-    deps: { axios: jest.fn() },
   } as unknown as IpluginInputArgs);
 
   beforeEach(() => {
@@ -173,31 +163,5 @@ describe('cleanMediaRenames plugin', () => {
     await plugin(args);
 
     expect(mockFileMoveOrCopy).not.toHaveBeenCalled();
-  });
-
-  it('should not call Sonarr or Radarr without a URL and key', async () => {
-    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv');
-    await plugin(args);
-
-    expect(args.deps.axios).not.toHaveBeenCalled();
-  });
-
-  it('should rescan Sonarr after renaming', async () => {
-    const axios = jest.fn()
-      .mockResolvedValueOnce({ data: null })
-      .mockResolvedValueOnce({ data: [{ id: 7, title: 'Show Name', path: '/media' }] })
-      .mockResolvedValueOnce({ data: {} });
-    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', {
-      sonarrUrl: 'http://sonarr:8989/',
-      sonarrApiKey: 'key',
-    });
-    args.deps.axios = axios;
-    await plugin(args);
-
-    expect(axios).toHaveBeenLastCalledWith(expect.objectContaining({
-      method: 'post',
-      url: 'http://sonarr:8989/api/v3/command',
-      data: { name: 'RescanSeries', seriesId: 7 },
-    }));
   });
 });
