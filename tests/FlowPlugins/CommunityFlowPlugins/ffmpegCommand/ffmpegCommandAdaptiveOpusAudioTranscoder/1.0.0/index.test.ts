@@ -67,7 +67,9 @@ describe('ffmpegCommandAdaptiveOpusAudioTranscoder Plugin', () => {
   });
 
   it('should build the full Opus arguments for lossless 5.1', () => {
-    const args = makeArgs([audio(1, { codec_name: 'truehd', channels: 6 })]);
+    const args = makeArgs([audio(1, {
+      codec_name: 'truehd', channels: 6, tags: { language: 'eng', title: 'Old', 'BPS-eng': '3500000' },
+    })]);
     const result = plugin(args);
 
     expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
@@ -77,7 +79,8 @@ describe('ffmpegCommandAdaptiveOpusAudioTranscoder Plugin', () => {
       '-compression_level:{outputIndex}', '10',
       '-filter:{outputIndex}', 'aformat=channel_layouts=5.1',
       '-mapping_family:{outputIndex}', '1',
-      '-map_metadata:s:{outputIndex}', '-1',
+      '-metadata:s:{outputIndex}', 'title=',
+      '-metadata:s:{outputIndex}', 'BPS-eng=',
       '-metadata:s:{outputIndex}', 'language=eng',
       '-metadata:s:{outputIndex}', 'title=288kbps',
       '-metadata:s:{outputIndex}', 'BPS=288000',

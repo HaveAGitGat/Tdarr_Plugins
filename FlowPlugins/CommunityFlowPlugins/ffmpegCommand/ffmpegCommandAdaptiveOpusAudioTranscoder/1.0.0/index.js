@@ -263,7 +263,13 @@ var plugin = function (args) {
             var layoutName = vorbisLayout(channels, String(stream.channel_layout || ''));
             stream.outputArgs.push('-filter:{outputIndex}', "aformat=channel_layouts=".concat(layoutName));
         }
-        stream.outputArgs.push('-mapping_family:{outputIndex}', '1', '-map_metadata:s:{outputIndex}', '-1', '-metadata:s:{outputIndex}', "language=".concat(((_a = stream.tags) === null || _a === void 0 ? void 0 : _a.language) || 'und'));
+        stream.outputArgs.push('-mapping_family:{outputIndex}', '1');
+        // Clear this stream's old tags (BPS, DURATION, title...) one by one. -map_metadata:s would also stop ffmpeg
+        // from copying the tags of every other stream, so subtitles and video would lose their language and title.
+        Object.keys(stream.tags || {})
+            .filter(function (key) { return key.toLowerCase() !== 'language'; })
+            .forEach(function (key) { return stream.outputArgs.push('-metadata:s:{outputIndex}', "".concat(key, "=")); });
+        stream.outputArgs.push('-metadata:s:{outputIndex}', "language=".concat(((_a = stream.tags) === null || _a === void 0 ? void 0 : _a.language) || 'und'));
         if (inputs.setTitle === true) {
             stream.outputArgs.push('-metadata:s:{outputIndex}', "title=".concat(target, "kbps"));
         }
