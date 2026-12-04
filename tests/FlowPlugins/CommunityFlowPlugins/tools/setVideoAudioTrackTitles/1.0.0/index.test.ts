@@ -47,15 +47,15 @@ describe('setVideoAudioTrackTitles video titles', () => {
   });
 
   it('should not mangle short names with missing parts', () => {
-    expect(videoTitle('Dust Road (1979).mkv')).toBe('Dust Road | 5.5Mbps');
-    expect(videoTitle('Harbor Lights - S01E02 - Half-Life.mkv')).toBe('S01E02 - Half-Life | 5.5Mbps');
-    expect(videoTitle('Harbor Lights - S01E02 - Low Tide.mkv')).toBe('S01E02 - Low Tide | 5.5Mbps');
+    expect(videoTitle('Mad Max (1979).mkv')).toBe('Mad Max | 5.5Mbps');
+    expect(videoTitle('Show - S01E02 - X-Men.mkv')).toBe('S01E02 - X-Men | 5.5Mbps');
+    expect(videoTitle('Show - S01E02 - Title.mkv')).toBe('S01E02 - Title | 5.5Mbps');
     expect(videoTitle('S01E02.mkv')).toBe('S01E02 | 5.5Mbps');
     expect(videoTitle('Dust Road.mkv', 0)).toBe('Dust Road');
   });
 
   it('should not take a hyphenated word for the release group', () => {
-    expect(buildVideoTitleValues('/media/Harbor Lights - S01E02 - Half-Life.mkv', 0).releaseGroup).toBe('');
+    expect(buildVideoTitleValues('/media/Show - S01E02 - X-Men.mkv', 0).releaseGroup).toBe('');
     expect(buildVideoTitleValues('/media/[SubGrp] Ember Knights - S01E03 (1080p) [ABCD1234].mkv', 0).releaseGroup)
       .toBe('SubGrp');
   });
