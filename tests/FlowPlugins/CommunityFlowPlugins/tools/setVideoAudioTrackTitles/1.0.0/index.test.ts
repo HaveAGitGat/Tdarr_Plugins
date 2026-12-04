@@ -91,21 +91,40 @@ describe('setVideoAudioTrackTitles video titles', () => {
 
 describe('setVideoAudioTrackTitles audio titles', () => {
   const atmos = { profile: 'Dolby TrueHD + Dolby Atmos', bit_rate: '4000000' };
+  const stereo = {
+    codec_name: 'opus', channels: 2, channel_layout: 'stereo', bit_rate: '128000', tags: { language: 'swe' },
+  };
+  const ddpAtmos = {
+    codec_name: 'eac3',
+    channels: 6,
+    channel_layout: '5.1(side)',
+    profile: 'Dolby Digital Plus + Dolby Atmos',
+    bit_rate: '768000',
+    tags: { language: 'eng' },
+  };
 
-  it('should title audio tracks by bitrate, with the layout for Atmos tracks by default', () => {
+  it('should use language, bitrate and the layout for Atmos tracks by default', () => {
+    expect(buildAudioTitle(stereo)).toBe('Swedish 128kbps');
+    expect(buildAudioTitle(ddpAtmos)).toBe('English 768kbps - 5.1');
     expect(buildAudioTitle({ channels: 6, tags: { BPS: '640000' } })).toBe('640kbps');
-    expect(buildAudioTitle({
-      channels: 6, channel_layout: '5.1(side)', profile: 'Dolby Digital Plus + Dolby Atmos', bit_rate: '768000',
-    })).toBe('768kbps - 5.1');
-    expect(buildAudioTitle({ channels: 2 })).toBe('');
+    expect(buildAudioTitle({ channels: 2, tags: { language: 'und' } })).toBe('');
+  });
+
+  it('should fill in every token', () => {
+    const tokens = '${language} (${languageCode}) ${codec} ${channels} ${atmos} ${bitrate}';
+    expect(buildAudioTitle(ddpAtmos, tokens)).toBe('English (eng) E-AC3 5.1 Atmos 768kbps');
+    expect(buildAudioTitle(stereo, tokens)).toBe('Swedish (swe) Opus 2.0 128kbps');
+    expect(buildAudioTitle({ codec_name: 'dts', profile: 'DTS-HD MA', channels: 6 }, '${codec}')).toBe('DTS-HD MA');
+    expect(buildAudioTitle({ codec_name: 'pcm_s24le', channels: 2 }, '${codec}')).toBe('PCM');
   });
 
   it('should add the layout to every track or none, as chosen', () => {
-    const stereo = { channels: 2, channel_layout: 'stereo', bit_rate: '128000' };
-    expect(buildAudioTitle(stereo, 'all')).toBe('128kbps - 2.0');
-    expect(buildAudioTitle(stereo, 'atmos')).toBe('128kbps');
-    expect(buildAudioTitle({ ...atmos, channels: 8, channel_layout: '7.1' }, 'off')).toBe('4000kbps');
-    expect(buildAudioTitle({ channels: 2, tags: { BPS: '640000' } }, 'all', true)).toBe('640Kbps - 2.0');
+    expect(buildAudioTitle(stereo, '${bitrate} - ${layout}', 'all')).toBe('128kbps - 2.0');
+    expect(buildAudioTitle(stereo, '${bitrate} - ${layout}', 'atmos')).toBe('128kbps');
+    expect(buildAudioTitle({ ...atmos, channels: 8, channel_layout: '7.1' }, '${bitrate} - ${layout}', 'off'))
+      .toBe('4000kbps');
+    expect(buildAudioTitle({ channels: 2, tags: { BPS: '640000' } }, '${bitrate} - ${layout}', 'all', true))
+      .toBe('640Kbps - 2.0');
   });
 
   it('should read the layout from channel_layout so 8 channels can be 7.1 or 5.1.2', () => {
@@ -166,6 +185,21 @@ describe('setVideoAudioTrackTitles plugin', () => {
       '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
       '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEBDL',
       '--edit', 'track:a1', '--set', 'name=288Kbps - 5.1',
+    ]);
+  });
+
+  it('should leave audio titles alone when Set Audio Titles is off', () => {
+    const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
+      { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '24453860' } },
+      {
+        codec_type: 'audio', codec_name: 'opus', channels: 6, tags: { BPS: '288000', language: 'eng', title: 'old' },
+      },
+    ], { setAudioTitles: false });
+    plugin(args);
+
+    expect(mockSpawnSync.mock.calls[0][1]).toEqual([
+      '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
+      '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEB',
     ]);
   });
 

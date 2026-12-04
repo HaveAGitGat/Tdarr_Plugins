@@ -25,15 +25,28 @@ const details = (): IpluginDetails => ({
   icon: '',
   inputs: [
     {
+      label: 'Set Video Title',
+      name: 'setVideoTitle',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: {
+        type: 'switch',
+      },
+      tooltip: 'Set the video track title from the Video Title Template.',
+    },
+    {
       label: 'Video Title Template',
       name: 'videoTemplate',
       type: 'string',
       defaultValue: '${title} | ${releaseGroup} - ${bitrate} - ${source}',
       inputUI: {
         type: 'text',
+        displayConditions: {
+          logic: 'AND',
+          sets: [{ logic: 'AND', inputs: [{ name: 'setVideoTitle', value: 'true', condition: '===' }] }],
+        },
       },
       tooltip: `Title for the video track. Empty tokens are removed together with the separator next to them.
-      Leave empty to leave the video title alone.
       \\nTokens:\\n
       \${title} - "SxxExx - Episode Title" for episodes, the title without the year for movies
       \${seriesTitle} \${episodeCode} \${episodeTitle} - the parts of \${title}
@@ -76,7 +89,29 @@ const details = (): IpluginDetails => ({
       inputUI: {
         type: 'switch',
       },
-      tooltip: 'Set each audio track title to its bitrate, rounded to 16 kbps, for example "448kbps".',
+      tooltip: 'Set each audio track title from the Audio Title Template.',
+    },
+    {
+      label: 'Audio Title Template',
+      name: 'audioTemplate',
+      type: 'string',
+      defaultValue: '${language} ${bitrate} - ${layout}',
+      inputUI: {
+        type: 'text',
+        displayConditions: {
+          logic: 'AND',
+          sets: [{ logic: 'AND', inputs: [{ name: 'setAudioTitles', value: 'true', condition: '===' }] }],
+        },
+      },
+      tooltip: `Title for each audio track. Empty tokens are removed together with the separator next to them.
+      \\nTokens:\\n
+      \${language} - language name, e.g. English
+      \${languageCode} - language code from the file, e.g. eng
+      \${bitrate} - bitrate rounded to 16 kbps, e.g. 448kbps
+      \${codec} - e.g. Opus, AAC, E-AC3, TrueHD, DTS-HD MA
+      \${channels} - channel layout, e.g. 2.0, 5.1, 5.1.2
+      \${layout} - the channel layout, only on the tracks chosen in Add Channel Layout
+      \${atmos} - Atmos on Atmos tracks`,
     },
     {
       label: 'Add Channel Layout',
@@ -95,9 +130,10 @@ const details = (): IpluginDetails => ({
           sets: [{ logic: 'AND', inputs: [{ name: 'setAudioTitles', value: 'true', condition: '===' }] }],
         },
       },
-      tooltip: `Add the channel layout to audio titles, for example "768kbps - 5.1". The layout comes from
-      ffprobe's channel_layout, so height channels are kept (5.1.2), and from the channel count when that is missing.
-      \\natmos - only Atmos tracks, where the bitrate alone doesn't show what the track is
+      tooltip: `Which audio tracks the \${layout} token is filled in for, for example "768kbps - 5.1". The layout comes
+      from ffprobe's channel_layout, so height channels are kept (5.1.2), and from the channel count when that is
+      missing. \${channels} is always filled in.
+      \\natmos - only Atmos tracks
       \\nall - every audio track
       \\noff - never`,
     },
@@ -266,14 +302,63 @@ const layoutLabel = (stream: Stream): string => {
   return CHANNEL_COUNTS[channels] || (channels > 0 ? `${channels}ch` : '');
 };
 
-const buildAudioTitle = (stream: Stream, layoutMode = 'atmos', capitalKbps = false): string => {
+const CODEC_NAMES: Record<string, string> = {
+  opus: 'Opus',
+  aac: 'AAC',
+  ac3: 'AC3',
+  eac3: 'E-AC3',
+  truehd: 'TrueHD',
+  flac: 'FLAC',
+  alac: 'ALAC',
+  mp3: 'MP3',
+  vorbis: 'Vorbis',
+};
+
+const codecLabel = (stream: Stream): string => {
+  const codec = String(stream.codec_name || '').toLowerCase();
+  const profile = String(stream.profile || '');
+  if (codec === 'dts') {
+    if (/dts:?x/i.test(profile)) return 'DTS:X';
+    if (/dts-hd ma/i.test(profile)) return 'DTS-HD MA';
+    return 'DTS';
+  }
+  if (codec.startsWith('pcm')) return 'PCM';
+  return CODEC_NAMES[codec] || codec.toUpperCase();
+};
+
+// "eng" and "en" become "English". Missing, "und" and unknown codes give no name.
+const languageName = (code: string): string => {
+  if (!code || /^(und|mis|mul|zxx)$/i.test(code)) return '';
+  try {
+    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || '';
+    return name.toLowerCase() === code.toLowerCase() ? '' : name;
+  } catch (err) {
+    return '';
+  }
+};
+
+const audioTitleValues = (stream: Stream, layoutMode = 'atmos', capitalKbps = false): Record<string, string> => {
   const br = streamBitrate(stream);
-  const bitrateLabel = br > 0 ? `${roundTo16(br)}${capitalKbps ? 'Kbps' : 'kbps'}` : '';
   const isAtmos = /atmos/i.test(`${stream.profile || ''} ${(stream.tags && stream.tags.title) || ''}`);
   const addLayout = layoutMode === 'all' || (layoutMode === 'atmos' && isAtmos);
-  if (!addLayout || !bitrateLabel) return bitrateLabel;
-  return [bitrateLabel, layoutLabel(stream)].filter(Boolean).join(' - ');
+  const languageCode = String((stream.tags && stream.tags.language) || '');
+  return {
+    language: languageName(languageCode),
+    languageCode: /^und$/i.test(languageCode) ? '' : languageCode,
+    bitrate: br > 0 ? `${roundTo16(br)}${capitalKbps ? 'Kbps' : 'kbps'}` : '',
+    codec: codecLabel(stream),
+    channels: layoutLabel(stream),
+    layout: addLayout ? layoutLabel(stream) : '',
+    atmos: isAtmos ? 'Atmos' : '',
+  };
 };
+
+const buildAudioTitle = (
+  stream: Stream,
+  template = '${language} ${bitrate} - ${layout}',
+  layoutMode = 'atmos',
+  capitalKbps = false,
+): string => fillTemplate(template, audioTitleValues(stream, layoutMode, capitalKbps));
 
 const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   const lib = require('../../../../../methods/lib')();
@@ -298,7 +383,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   const capitalKbps = args.inputs.capitalKbps === true;
 
   const template = String(args.inputs.videoTemplate).trim();
-  if (template && videoStream) {
+  if (args.inputs.setVideoTitle === true && template && videoStream) {
     const nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
     const fileBitRate = parseInt(String((args.inputFileObj as unknown as Stream).bit_rate || 0), 10);
     const videoBps = streamBitrate(videoStream) || fileBitRate;
@@ -316,9 +401,10 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
     }
   }
 
-  if (args.inputs.setAudioTitles === true) {
+  const audioTemplate = String(args.inputs.audioTemplate).trim();
+  if (args.inputs.setAudioTitles === true && audioTemplate) {
     audioStreams.forEach((stream, i) => {
-      const newTitle = buildAudioTitle(stream, String(args.inputs.channelLayout), capitalKbps);
+      const newTitle = buildAudioTitle(stream, audioTemplate, String(args.inputs.channelLayout), capitalKbps);
       if (!newTitle || newTitle === String((stream.tags && stream.tags.title) || '')) return;
       args.jobLog(`Setting audio track ${i + 1} title: "${newTitle}"\n`);
       mkvArgs.push('--edit', `track:a${i + 1}`, '--set', `name=${newTitle}`);
