@@ -53,17 +53,17 @@ describe('cleanMediaRenames buildCleanName', () => {
 
   it('should fill in short names that are missing parts from the file', () => {
     const streams = [video(), audio('aac', 2, 'eng')];
-    expect(clean('Dust Road (1979).mkv', streams)).toBe('Dust Road (1979) (1080p H.264 - UnknownGroup).mkv');
-    expect(clean('Harbor Lights - S01E02 - Low Tide.mkv', streams))
-      .toBe('Harbor Lights - S01E02 - Low Tide (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Mad Max (1979).mkv', streams)).toBe('Mad Max (1979) (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Show - S01E02 - Title.mkv', streams))
+      .toBe('Show - S01E02 - Title (1080p H.264 - UnknownGroup).mkv');
     expect(clean('S01E02.mkv', streams)).toBe('S01E02 (1080p H.264 - UnknownGroup).mkv');
     expect(clean('Dust Road.mkv', streams, { unknownGroup: '' })).toBe('Dust Road (1080p H.264).mkv');
   });
 
   it('should keep hyphens in titles', () => {
     const streams = [video(), audio('aac', 2, 'eng')];
-    expect(clean('Harbor Lights - S01E02 - Half-Life.mkv', streams))
-      .toBe('Harbor Lights - S01E02 - Half-Life (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Show - S01E02 - X-Men.mkv', streams))
+      .toBe('Show - S01E02 - X-Men (1080p H.264 - UnknownGroup).mkv');
     expect(clean('Grid.Runner.S02E05.Neon-Lights.720p.HDTV.x264-GRPD.mkv', streams, {}, '720p'))
       .toBe('Grid Runner - S02E05 - Neon-Lights (HDTV-720p H.264 - GRPD).mkv');
     expect(clean('Half-Life (2001).mkv', streams)).toBe('Half-Life (2001) (1080p H.264 - UnknownGroup).mkv');
@@ -71,7 +71,7 @@ describe('cleanMediaRenames buildCleanName', () => {
 
   it('should leave names that are short but already filled in unchanged', () => {
     const streams = [video(), audio('aac', 2, 'eng')];
-    ['Dust Road (1979) (1080p H.264 - UnknownGroup).mkv', 'S01E02 (1080p H.264 - UnknownGroup).mkv']
+    ['Mad Max (1979) (1080p H.264 - UnknownGroup).mkv', 'S01E02 (1080p H.264 - UnknownGroup).mkv']
       .forEach((name) => expect(clean(name, streams)).toBe(name));
   });
 
