@@ -2,27 +2,20 @@
 import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
 
 const mockSpawnSync = jest.fn();
-const mockWriteFileSync = jest.fn();
-const mockUnlinkSync = jest.fn();
 
 jest.mock('child_process', () => ({ spawnSync: mockSpawnSync }));
-jest.mock('fs', () => ({
-  ...jest.requireActual('fs'),
-  writeFileSync: mockWriteFileSync,
-  unlinkSync: mockUnlinkSync,
-}));
 
 import {
-  buildAudioTitle, buildVideoTitleValues, fillTemplate, measureAss, plugin,
+  buildAudioTitle, buildVideoTitleValues, fillTemplate, layoutLabel, plugin,
 } from '../../../../../../FlowPluginsTs/CommunityFlowPlugins/tools/setVideoAudioTrackTitles/1.0.0/index';
 
 const template = '${title} | ${releaseGroup} - ${bitrate} - ${source}';
-const videoTitle = (fileName: string, bps = 5500000): string => fillTemplate(
+const videoTitle = (fileName: string, bps = 5500000, options = {}): string => fillTemplate(
   template,
-  buildVideoTitleValues(`/media/${fileName}`, bps),
+  buildVideoTitleValues(`/media/${fileName}`, bps, options),
 );
 
-describe('setVideoAudioTrackTitles titles', () => {
+describe('setVideoAudioTrackTitles video titles', () => {
   it('should build episode titles from clean names', () => {
     expect(videoTitle('Night Harbor - S03E03 - eps3 2 relay.so (WEBDL-1080p H.264 DDP 5.1 - GRPA).mkv'))
       .toBe('S03E03 - eps3 2 relay.so | GRPA - 5.5Mbps - WEB');
@@ -42,6 +35,51 @@ describe('setVideoAudioTrackTitles titles', () => {
       .toBe('S01E02 - Episode Title | GROUP - 5.5Mbps - WEB');
     expect(videoTitle('Paper.Moons.2023.1080p.BluRay.x264-GRPC.mkv', 640000))
       .toBe('Paper Moons | GRPC - 640kbps - Bluray');
+    expect(videoTitle('Grid.Runner.S02E05.Neon-Lights.720p.HDTV.x264-GRPD.mkv'))
+      .toBe('S02E05 - Neon-Lights | GRPD - 5.5Mbps - HDTV');
+  });
+
+  it('should handle Sonarr and Radarr default names', () => {
+    expect(videoTitle('Harbor Lights - S01E02 - Low Tide [WEBDL-1080p][x264]-GRPF.mkv'))
+      .toBe('S01E02 - Low Tide | GRPF - 5.5Mbps - WEB');
+    expect(videoTitle('Dust Road (1979) [Bluray-1080p].mkv'))
+      .toBe('Dust Road | 5.5Mbps - Bluray');
+  });
+
+  it('should not mangle short names with missing parts', () => {
+    expect(videoTitle('Dust Road (1979).mkv')).toBe('Dust Road | 5.5Mbps');
+    expect(videoTitle('Harbor Lights - S01E02 - Half-Life.mkv')).toBe('S01E02 - Half-Life | 5.5Mbps');
+    expect(videoTitle('Harbor Lights - S01E02 - Low Tide.mkv')).toBe('S01E02 - Low Tide | 5.5Mbps');
+    expect(videoTitle('S01E02.mkv')).toBe('S01E02 | 5.5Mbps');
+    expect(videoTitle('Dust Road.mkv', 0)).toBe('Dust Road');
+  });
+
+  it('should not take a hyphenated word for the release group', () => {
+    expect(buildVideoTitleValues('/media/Harbor Lights - S01E02 - Half-Life.mkv', 0).releaseGroup).toBe('');
+    expect(buildVideoTitleValues('/media/[SubGrp] Ember Knights - S01E03 (1080p) [ABCD1234].mkv', 0).releaseGroup)
+      .toBe('SubGrp');
+  });
+
+  it('should write the source in the chosen style', () => {
+    const source = (name: string, sourceNames: string): string => buildVideoTitleValues(
+      `/media/${name}`,
+      0,
+      { sourceNames },
+    ).source;
+    expect(source('Paper Moons (2023) (WEBDL-1080p x264 - GRPC).mkv', 'short')).toBe('WEB');
+    expect(source('Paper Moons (2023) (WEBDL-1080p x264 - GRPC).mkv', 'radarr')).toBe('WEBDL');
+    expect(source('Paper.Moons.2023.1080p.WEBRip.x264-GRPC.mkv', 'short')).toBe('WEB');
+    expect(source('Paper.Moons.2023.1080p.WEBRip.x264-GRPC.mkv', 'radarr')).toBe('WEBRip');
+    expect(source('Paper Moons (2023) (Remux-2160p HEVC - GRPC).mkv', 'short')).toBe('Bluray');
+    expect(source('Paper Moons (2023) (Remux-2160p HEVC - GRPC).mkv', 'radarr')).toBe('Remux');
+    expect(source('Paper.Moons.2023.DVDRip.x264-GRPC.mkv', 'radarr')).toBe('DVD');
+    expect(source('Paper.Moons.2023.720p.HDCAM.x264-GRPC.mkv', 'radarr')).toBe('CAM');
+    expect(source('Paper.Moons.2023.1080p.HDTS.x264-GRPC.mkv', 'radarr')).toBe('TELESYNC');
+  });
+
+  it('should capitalize the k in Kbps when asked', () => {
+    expect(videoTitle('Paper.Moons.2023.1080p.BluRay.x264-GRPC.mkv', 640000, { capitalKbps: true }))
+      .toBe('Paper Moons | GRPC - 640Kbps - Bluray');
   });
 
   it('should keep the right separator when a middle token is empty', () => {
@@ -49,32 +87,41 @@ describe('setVideoAudioTrackTitles titles', () => {
     expect(fillTemplate('${a} | ${b} - ${c}', { a: '', b: 'B', c: '' })).toBe('B');
     expect(fillTemplate('${a} - ${b} - ${c}', { a: 'A', b: '', c: '' })).toBe('A');
   });
+});
 
-  it('should title audio tracks by bitrate, with the layout for Atmos only', () => {
-    expect(buildAudioTitle({ channels: 6, tags: { BPS: '640000' } }, true)).toBe('640kbps');
-    expect(buildAudioTitle({ channels: 6, profile: 'Dolby Digital Plus + Dolby Atmos', bit_rate: '768000' }, true))
-      .toBe('768kbps - 5.1');
-    expect(buildAudioTitle({ channels: 6, profile: 'Dolby Digital Plus + Dolby Atmos', bit_rate: '768000' }, false))
-      .toBe('768kbps');
-    expect(buildAudioTitle({ channels: 2 }, true)).toBe('');
+describe('setVideoAudioTrackTitles audio titles', () => {
+  const atmos = { profile: 'Dolby TrueHD + Dolby Atmos', bit_rate: '4000000' };
+
+  it('should title audio tracks by bitrate, with the layout for Atmos tracks by default', () => {
+    expect(buildAudioTitle({ channels: 6, tags: { BPS: '640000' } })).toBe('640kbps');
+    expect(buildAudioTitle({
+      channels: 6, channel_layout: '5.1(side)', profile: 'Dolby Digital Plus + Dolby Atmos', bit_rate: '768000',
+    })).toBe('768kbps - 5.1');
+    expect(buildAudioTitle({ channels: 2 })).toBe('');
   });
 
-  it('should measure the main dialogue style of an ASS file', () => {
-    const ass = [
-      '[Script Info]', 'PlayResX: 1920', 'PlayResY: 1080', '',
-      '[V4+ Styles]', 'Format: Name, Fontname, Fontsize', 'Style: Default,Arial,54', 'Style: Sign,Arial,90', '',
-      '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-      'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello',
-      'Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,There',
-      'Dialogue: 0,0:00:05.00,0:00:06.00,Sign,,0,0,0,,{\\pos(10,10)}Shop',
-    ].join('\n');
-    expect(measureAss(ass)).toEqual({ resY: 1080, mainStyle: 'Default', fontSize: 54 });
+  it('should add the layout to every track or none, as chosen', () => {
+    const stereo = { channels: 2, channel_layout: 'stereo', bit_rate: '128000' };
+    expect(buildAudioTitle(stereo, 'all')).toBe('128kbps - 2.0');
+    expect(buildAudioTitle(stereo, 'atmos')).toBe('128kbps');
+    expect(buildAudioTitle({ ...atmos, channels: 8, channel_layout: '7.1' }, 'off')).toBe('4000kbps');
+    expect(buildAudioTitle({ channels: 2, tags: { BPS: '640000' } }, 'all', true)).toBe('640Kbps - 2.0');
+  });
+
+  it('should read the layout from channel_layout so 8 channels can be 7.1 or 5.1.2', () => {
+    expect(layoutLabel({ channels: 8, channel_layout: '7.1' })).toBe('7.1');
+    expect(layoutLabel({ channels: 8, channel_layout: '5.1.2' })).toBe('5.1.2');
+    expect(layoutLabel({ channels: 8, channel_layout: '7.1(wide)' })).toBe('7.1');
+    expect(layoutLabel({ channels: 1, channel_layout: 'mono' })).toBe('1.0');
+    expect(layoutLabel({ channels: 4, channel_layout: 'quad' })).toBe('4.0');
+    expect(layoutLabel({ channels: 8 })).toBe('7.1');
+    expect(layoutLabel({ channels: 10 })).toBe('10ch');
   });
 });
 
 describe('setVideoAudioTrackTitles plugin', () => {
   const makeArgs = (fileName: string, streams: Record<string, unknown>[], inputs = {}): IpluginInputArgs => ({
-    inputs: { measureSubtitles: false, ...inputs },
+    inputs,
     variables: {} as IpluginInputArgs['variables'],
     inputFileObj: { _id: `/media/${fileName}`, ffProbeData: { streams } },
     originalLibraryFile: { _id: `/media/${fileName}` },
@@ -106,6 +153,22 @@ describe('setVideoAudioTrackTitles plugin', () => {
     ]);
   });
 
+  it('should pass the source and Kbps settings through to the titles', () => {
+    const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
+      { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '24453860' } },
+      {
+        codec_type: 'audio', codec_name: 'opus', channels: 6, channel_layout: '5.1', tags: { BPS: '288000' },
+      },
+    ], { sourceNames: 'radarr', capitalKbps: true, channelLayout: 'all' });
+    plugin(args);
+
+    expect(mockSpawnSync.mock.calls[0][1]).toEqual([
+      '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
+      '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEBDL',
+      '--edit', 'track:a1', '--set', 'name=288Kbps - 5.1',
+    ]);
+  });
+
   it('should not call mkvpropedit when titles are already correct', () => {
     const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
       {
@@ -120,21 +183,6 @@ describe('setVideoAudioTrackTitles plugin', () => {
     plugin(args);
 
     expect(mockSpawnSync).not.toHaveBeenCalled();
-  });
-
-  it('should fill in missing subtitle languages from MediaInfo', () => {
-    const args = makeArgs('Movie (2020) (WEBDL-1080p H.264 - Group).mkv', [
-      { codec_type: 'video', codec_name: 'h264', tags: { title: 'Movie | Group - WEB' } },
-      {
-        index: 2, codec_type: 'subtitle', codec_name: 'subrip', tags: { language: 'und' },
-      },
-    ]);
-    (args.inputFileObj as unknown as Record<string, unknown>).mediaInfo = {
-      track: [{ StreamOrder: '2', Language: 'sv' }],
-    };
-    plugin(args);
-
-    expect(mockSpawnSync.mock.calls[0][1]).toContain('language-ietf=sv');
   });
 
   it('should skip files that are not MKV', () => {
