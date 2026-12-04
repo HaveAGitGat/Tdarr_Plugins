@@ -180,14 +180,34 @@ interface IfileInfo {
   mediaInfo?: any,
 }
 
-const TECH_IN_PARENS = 'WEB|Bluray|Remux|HDTV|PDTV|DVD|SDTV|HEVC|H\\.264|H\\.265|x26[45]|AV1|HDR|DDP|AC3|DTS'
-  + '|TrueHD|FLAC|Opus|\\d{3,4}p';
+// Words that only appear in the technical part of a release name: resolution, source and video codec.
+const TECH_WORDS = '\\d{3,4}p|UHD|Blu-?Ray|BDRip|BRRip|BD|Remux|WEB-?DL|WEB-?Rip|WEB|HDTV|PDTV|SDTV|DVD\\w*|HDCAM'
+  + '|x26[45]|H\\.?26[45]|HEVC|AVC|AV1';
+const isTechWord = (word: string): boolean => new RegExp(`^(?:${TECH_WORDS})$`, 'i').test(word.trim());
+const hasTechWord = (text: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i')
+  .test(text);
 
-const TECH_TOKEN_RE = new RegExp('^(?:\\d{3,4}p|4k|8k|hevc|h\\.?26[45]|avc|x26[45]|av1|vp9|vp8|webdl|web-?dl|webrip'
-  + '|web-?rip|web|bluray|blu-?ray|bdrip|bdremux|bd|remux|hdtv|pdtv|sdtv|dvd|hdcam|opus|flac'
-  + '|dts(?:-?hd)?(?:-?ma|-?hra)?|dts:x|truehd|atmos|ac3|eac3|ddp\\d?(?:\\.\\d)?|dd\\+?|aac|mp3|pcm|alac'
-  + '|hdr10\\+?|hdr|dv|hlg|multi-?audio|dual-?audio|multi|dual|uhd|hybrid|repack|proper|real|rerip)$', 'i');
-const isTechToken = (str: string): boolean => TECH_TOKEN_RE.test((str || '').trim());
+// Tags scene names put between the title and the technical part, for example "Title.2020.REPACK.MULTi.1080p".
+const TAG_WORD = new RegExp('\\s+(?:REPACK\\d?|PROPER|REAL|RERIP|iNTERNAL|v[2-9]|MULTi|DUAL|Dual-?Audio|Multi-?Audio'
+  + '|DL|MSubs?|Multi-?Subs?|HDR10\\+?|HDR|DV|HLG|10bit|Hi10P?|AMZN|DSNP|NF|CR|MAX|HULU|ATVP|iT'
+  + '|Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha)$', 'i');
+
+// Each source: how to find it in the technical part and the name to use.
+const SOURCES: [RegExp, string][] = [
+  [/remux/i, 'Remux'],
+  [/blu-?ray|bdrip|brrip|\bbd\b/i, 'Bluray'],
+  [/web-?dl/i, 'WEBDL'],
+  [/web-?rip/i, 'WEBRip'],
+  [/\bweb\b/i, 'WEB'],
+  [/hdtv/i, 'HDTV'],
+  [/pdtv/i, 'PDTV'],
+  [/dvd/i, 'DVD'],
+  [/sdtv/i, 'SDTV'],
+  [/hdcam/i, 'HDCAM'],
+];
+
+const EDITION = new RegExp('\\b(Extended\\s+Cut|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
+  + '|Uncut|Special\\s+Edition|Ultimate\\s+Edition|Redux)\\b', 'i');
 
 const CODEC_GENERIC: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1' };
 const CODEC_FAMILY: Record<string, string> = {
@@ -203,67 +223,80 @@ const findCodecToken = (s: string | null): string | null => {
 
 const losslessCodecs = ['flac', 'alac', 'truehd', 'mlp', 'pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_bluray'];
 
-const stripTechTags = (s: string): string => s
-  .replace(/\b(BDRip|BDRemux|BluRay|Blu-Ray|Bluray|WEB-DL|WEBDL|WEBRip|WEB-Rip|HDTV|PDTV|SDTV|HDCAM|DVD)\b/gi, '')
-  .replace(/\b(AMZN|DSNP|NF|CR|UHD|Hybrid|REMUX)\b/gi, '')
-  .replace(/\biT\b/g, '')
-  .replace(/\bWEB[-]?\b/gi, '')
-  .replace(/\b(H\.264|x264|AVC|H\.265|x265|HEVC|AV1)\b/gi, '')
-  .replace(/\b(TrueHD|DTS-HD MA|DTS-HD HRA|DTS-HD|DTS:X|Atmos)\b/gi, '')
-  .replace(/\b(EAC3|AC3|FLAC|AAC|MP3)\b/gi, '')
-  .replace(/\bOpus(\s+\d[\d.]*ch)?\b/gi, '')
-  .replace(/\bDDP(\s*\d[\d.]*)?/gi, '')
-  .replace(/\bHDR10\+?\b/gi, '')
-  .replace(/\bHDR\b/gi, '')
-  .replace(/\bDolby\s*Vision\b/gi, '')
-  .replace(/(?<![a-zA-Z])DV(?![a-zA-Z])/g, '')
-  .replace(/\bHLG\b/gi, '')
-  .replace(/\b\d{3,4}p\b/gi, '')
-  .replace(/\b\d+[\s.]\d+\b/gi, '')
-  .replace(/\b\d+ch\b/gi, '')
-  .replace(/\d+x\d+/gi, '')
-  .replace(/,?\s*Dual[-\s]*Audio\b/gi, '')
-  .replace(/,?\s*Multi[-\s]*Audio\b/gi, '')
-  .replace(/,?\s*(?:Multi-?Subs?|MSubs?)/gi, '')
-  .replace(/,?\s*Multiple Subtitle/gi, '')
-  .replace(/\s*\+\s*/g, ' ')
-  .trim()
-  .replace(/^[,\-\s]+|[,\-\s]+$/g, '')
+// Scene names use dots or underscores instead of spaces. Dots in "H.264" and "5.1" are kept.
+const undot = (name: string): string => name
+  .replace(/([HhXx])\.(26[45])/g, '$1@@$2')
+  .replace(/(?<!\d)(\d)\.(\d)(?!\d)/g, '$1@@$2')
+  .replace(/[._]/g, ' ')
+  .replace(/@@/g, '.')
+  .replace(/\s+/g, ' ')
   .trim();
 
-const removeTokens = (input: string): string => {
-  let name = input;
-  const patterns: [RegExp, string][] = [
-    [/\b(Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha)\b/g, ''],
-    [/\b(TV-MA|TV-14|TV-PG|TV-G|TV-Y7|TV-Y|MA15\+|R18\+|M15\+|NC-17|PG-13|MA)\b/g, ''],
-    [/\bH\.?264\b/gi, ''], [/\bH\s264\b/gi, ''], [/\bx264\b/gi, ''], [/\bAVC\b/gi, ''],
-    [/\bH\.?265\b/gi, ''], [/\bH\s265\b/gi, ''], [/\bx265\b/gi, ''], [/\bHEVC\b/gi, ''], [/\bAV1\b/gi, ''],
-    [/\bHi10P?\b/gi, ''], [/\b10bit\b/gi, ''], [/\b[248]K\b/gi, ''],
-    [/\b(WEB-DL|WEBDL|WEBRip|WEB-Rip|WEB|BluRay|Blu-Ray|Bluray|BDRip|BDRemux|BD)[-\s]?(?=\d{3,4}p)/gi, ''],
-    [new RegExp('\\b(AMZN|DSNP|NF|CR|WEB-DL|WEBDL|WEBRip|WEB-Rip|BluRay|Blu-Ray|Bluray|BDRemux|BD[-\\s]?Remux'
-      + '|BluRay[-\\s]?Remux|REMUX|BDRip|BD|UHD|Hybrid|HDTV|PDTV|DVD|SDTV|HDCAM)\\b', 'gi'), ''],
-    [/\biT\b/g, ''], [/(?<![a-zA-Z])WEB(?![-a-zA-Z])/g, ''], [/\b(?:REPACK|PROPER|RERIP)\d?\b/g, ''],
-    [/\bREAL\b/g, ''], [/\bDDPA\b/gi, ''], [/(?<![a-zA-Z])MAX(?![a-zA-Z])/g, ''],
-    [/(?<![SE]\d)\bv[2-9]\b(?!\d)/gi, ''], [/(S\d{2}E\d{2,4}(?:[-+]E\d{2,4})?)v\d+/gi, '$1'],
-    [/\bVOSTFR\b/gi, ''], [/\bVOSTA\b/gi, ''], [/\bVOSTDE\b/gi, ''], [/\bVOSTES\b/gi, ''], [/\bVFF\b/g, ''],
-    [/(?<![a-zA-Z])VF(?![a-zA-Z])/g, ''], [/\bMSubs?\b/gi, ''], [/\bMulti-?Subs?\b/gi, ''],
-    [/\bDTS[-\s]?HD[-\s]?MA\b/gi, ''], [/\bDTS[-\s]?HD[-\s]?HRA\b/gi, ''], [/\bDTS[-\s]?HD\b/gi, ''],
-    [/\bDTS:X\b/gi, ''], [/\bDTS\b/gi, ''], [/\bTrueHD\b/gi, ''], [/\bAtmos\b/gi, ''],
-    [/\bDDP\s*5[\s.]?1\b/gi, ''], [/\bDDP\s*2[\s.]?0\b/gi, ''], [/\bDDP\b/gi, ''], [/\bDD\+\b/gi, ''],
-    [/\bDD\s*5[\s.]?1\b/gi, ''], [/\bDD\s*7[\s.]?1\b/gi, ''], [/\bDD\s*2[\s.]?0\b/gi, ''], [/\bDD\b/gi, ''],
-    [/\bEAC3\b/gi, ''], [/\bAC3\s*5[\s.]?1\b/gi, ''], [/\bAC3\s*2[\s.]?0\b/gi, ''], [/\bAC3\b/gi, ''],
-    [/\bAAC\s*2[\s.]?0\b/gi, ''], [/\bAAC\b/gi, ''], [/\bFLAC\s*2[\s.]?0\b/gi, ''], [/\bFLAC\b/gi, ''],
-    [/\bOpus\s*2[\s.]?0\b/gi, ''], [/\bOpus\b/gi, ''], [/\bMP3\b/gi, ''],
-    [/\b5[\s.]1\b/gi, ''], [/\b7[\s.]1\b/gi, ''], [/\b2[\s.]0\b/gi, ''],
-    [/\bDual-?Audio\b/gi, ''], [/\bDUAL(?!-Audio)\b/gi, ''], [/\bMulti-?Audio\b/gi, ''], [/\bMULTi\b/gi, ''],
-    [/\bHDR10\+\b/gi, ''], [/\bHDR10\b/gi, ''], [/\bHDR\b/gi, ''], [/\bDolby\s*Vision\b/gi, ''],
-    [/(?<![a-zA-Z])DV(?![a-zA-Z])/g, ''], [/\bHLG\b/gi, ''],
-    [/\(\s*[-\s]*\)/g, ''],
-  ];
-  patterns.forEach(([re, replacement]) => {
-    name = name.replace(re, replacement);
-  });
-  return name.trim();
+const isGroup = (group: string): boolean => group.length >= 2 && !isTechWord(group)
+  && !/^(sonarr|radarr|lidarr|readarr)$/i.test(group);
+
+interface InameParts {
+  title: string,
+  tech: string,
+  group: string,
+}
+
+// Splits a filename (without extension) into the title, the technical part and the release group.
+// "Show - S01E02 - Title (WEBDL-1080p H.264 - GROUP)", "Show - S01E02 - Title [WEBDL-1080p][x264]-GROUP" and
+// "Show.S01E02.Title.1080p.WEB-DL.x264-GROUP" all give the title "Show - S01E02 - Title" or "Show S01E02 Title".
+const splitName = (fileName: string): InameParts => {
+  let name = fileName;
+  let group = '';
+
+  // "[Group] Show - 01 (1080p) [ABCD1234]", but not "[Title] (2020)"
+  const leading = name.match(/^\[([^\]]+)\]\s*(?!\(\d{4})/);
+  if (leading) {
+    if (isGroup(leading[1].trim()) && !hasTechWord(leading[1])) group = leading[1].trim();
+    name = name.slice(leading[0].length);
+  }
+  name = name.replace(/\s*\[[A-F0-9]{8}\]\s*$/i, '');
+  if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3) name = undot(name);
+
+  // The technical part starts at the first bracket with a tech word in it, or else at the first tech word.
+  let techStart = -1;
+  const bracketRe = /[([][^()[\]]*[)\]]/g;
+  let bracket = bracketRe.exec(name);
+  while (bracket && techStart === -1) {
+    if (hasTechWord(bracket[0])) techStart = bracket.index;
+    bracket = bracketRe.exec(name);
+  }
+  if (techStart === -1) {
+    const firstTech = name.match(new RegExp(`\\s(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i'));
+    if (firstTech) techStart = firstTech.index as number;
+  }
+  let title = (techStart > 0 ? name.slice(0, techStart) : name).trim();
+  let tech = techStart > 0 ? name.slice(techStart).trim() : '';
+
+  // Scene tags right before the technical part belong to it.
+  let tag = title.match(TAG_WORD);
+  while (tag && techStart > 0) {
+    tech = `${tag[0].trim()} ${tech}`;
+    title = title.slice(0, tag.index).trim();
+    tag = title.match(TAG_WORD);
+  }
+
+  // Release group: after the last " - " inside the bracket, as "-GROUP" at the very end, or as " -GROUP" stuck to
+  // the end of the title.
+  const inBracket = tech.match(/ - ([^()[\]]+)[)\]]/);
+  const trailing = tech.match(/-([A-Za-z0-9][\w.-]*)$/);
+  const stuck = title.match(/\s-([^\s()-][^()]*)$/);
+  if (inBracket) {
+    const candidate = inBracket[1].trim().replace(new RegExp(`^(?:(?:${TECH_WORDS})-)+`, 'i'), '');
+    if (isGroup(candidate)) group = candidate;
+    tech = tech.replace(inBracket[0], ')');
+  } else if (trailing && isGroup(trailing[1])) {
+    [, group] = trailing;
+    tech = tech.slice(0, trailing.index);
+  } else if (stuck && isGroup(stuck[1].trim()) && techStart > 0) {
+    group = stuck[1].trim();
+    title = title.slice(0, stuck.index).trim();
+  }
+  return { title, tech, group };
 };
 
 const fillTemplate = (template: string, values: Record<string, string>): string => {
@@ -285,56 +318,23 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   const fileNameOld = fileObj._id;
   const base = fileNameOld.split('/').pop() || '';
   const ext = base.includes('.') ? base.slice(base.lastIndexOf('.')) : '';
-  let name = base.slice(0, base.length - ext.length);
+  const stem = base.slice(0, base.length - ext.length);
+  const parts = splitName(stem);
+  const { tech } = parts;
+  let name = parts.title;
 
-  // Scene-style names (Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GROUP) use dots or underscores instead of spaces.
-  // They are rewritten into the Sonarr/Radarr style the rest of the parser expects:
-  // "Show Name S01E02 Episode Title (1080p WEB-DL DDP5.1 H.264 - GROUP)".
-  if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3) {
-    name = name
-      .replace(/(?<![A-Za-z0-9])([HhXx])\.(26[45])(?![0-9])/g, '$1\u0001$2')
-      .replace(/(\d)\.(\d)(?!\d)/g, '$1\u0001$2')
-      .replace(/[._]/g, ' ')
-      .split('\u0001')
-      .join('.')
-      .replace(/\s+/g, ' ')
-      .trim();
-    let sceneGroup = '';
-    const sceneGroupMatch = name.match(/-([A-Za-z0-9]+)$/);
-    if (sceneGroupMatch && !isTechToken(sceneGroupMatch[1])) {
-      [, sceneGroup] = sceneGroupMatch;
-      name = name.slice(0, name.length - sceneGroupMatch[0].length);
-    }
-    const techStart = name.search(new RegExp('\\s(?=(?:\\d{3,4}p|UHD|BluRay|Blu-Ray|BDRip|BRRip|REMUX|WEB-DL|WEBDL'
-      + '|WEBRip|WEB|HDTV|DVDRip|x26[45]|H\\.26[45]|HEVC|AVC)(?![A-Za-z0-9]))', 'i'));
-    if (techStart > 0) {
-      const prefix = name.slice(0, techStart)
-        .replace(/^(.+\S)\s((?:19|20)\d{2})(?=\s|$)(?!.*\s(?:19|20)\d{2}(?:\s|$))/, '$1 ($2)');
-      const tech = name.slice(techStart).trim();
-      name = `${prefix} (${tech}${sceneGroup ? ` - ${sceneGroup}` : ''})`;
-    }
-  }
-
-  const revTechRe = new RegExp(`\\(([^()]*(?:${TECH_IN_PARENS})[^()]*)\\)\\s*$`, 'i');
-  const revParen = (name.match(revTechRe) || [])[1] || '';
-  const revOutside = revParen ? name.replace(revTechRe, '') : name;
-  const repackMatch = revParen.match(/\b(?:REPACK|PROPER|RERIP)(\d)?\b/i)
-    || revOutside.match(/\b(?:REPACK|PROPER|RERIP)(\d)?\b/);
+  const repackMatch = tech.match(/\b(?:REPACK|PROPER|RERIP)(\d)?\b/i);
   let repackNum = 0;
-  if (repackMatch) {
-    repackNum = repackMatch[1] ? parseInt(repackMatch[1], 10) : 1;
-  }
-  if (!repackNum && (/\bREAL\b/i.test(revParen) || /\bREAL\b/.test(revOutside))) repackNum = 1;
-  const versionMatch = revParen.match(/\bv([2-9])\b/i)
-    || revOutside.match(/(?:S\d{2}E\d{2,4}|\b\d{2,4})v([2-9])\b/i)
-    || revOutside.match(/(?<![SE]\d)\bv([2-9])\b(?!\d)/);
-  const versionNum = versionMatch ? parseInt(versionMatch[1], 10) : 0;
-  const versionTag = versionNum ? `v${versionNum}` : '';
+  if (repackMatch) repackNum = repackMatch[1] ? parseInt(repackMatch[1], 10) : 1;
+  else if (/\bREAL\b/.test(tech)) repackNum = 1;
   let repackTag = '';
   if (repackNum > 1) repackTag = `REPACK${repackNum}`;
   else if (repackNum) repackTag = 'REPACK';
 
-  const isBracketedMovieTitle = /^\[[^\]]+\](?!\s)/.test(name) && /\(\d{4}(?:-\d{4})?\)/.test(name);
+  // "v2" in the technical part, or stuck to the episode number: "S01E02v2", "- 05v2"
+  const versionMatch = tech.match(/\bv([2-9])\b/i) || name.match(/(?:S\d{2}E\d{2,4}|\b\d{2,4})v([2-9])\b/i);
+  const versionTag = versionMatch ? `v${versionMatch[1]}` : '';
+  name = name.replace(/(S\d{2}E\d{2,4}(?:[-+]?E\d{2,4})*|\b\d{2,4})v[2-9]\b/gi, '$1');
 
   const rawStreams = (fileObj.ffProbeData && fileObj.ffProbeData.streams) || [];
   const streams: Stream[] = Array.isArray(rawStreams) ? rawStreams : Object.values(rawStreams);
@@ -370,9 +370,9 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     else if (c.includes('h264') || c.includes('264') || c.includes('avc')) codecFamily = 'h264';
   }
   if (!codecFamily) {
-    if (/\bHEVC\b|\b[xh]\.?265\b/i.test(name)) codecFamily = 'hevc';
-    else if (/\bAV1\b/i.test(name)) codecFamily = 'av1';
-    else if (/\b[xh]\.?264\b|\bAVC\b/i.test(name)) codecFamily = 'h264';
+    if (/\bHEVC\b|\b[xh]\.?265\b/i.test(stem)) codecFamily = 'hevc';
+    else if (/\bAV1\b/i.test(stem)) codecFamily = 'av1';
+    else if (/\b[xh]\.?264\b|\bAVC\b/i.test(stem)) codecFamily = 'h264';
   }
 
   let videoCodecTag = '';
@@ -413,14 +413,14 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     else if (hasHLG) hdrTag = 'HLG';
   }
   if (!hdrTag) {
-    if (/\bHDR10\+\b/i.test(name)) hdrTag = 'HDR10+';
-    else if (/\bHDR10\s+DV\b|\bDV\s+HDR10\b/i.test(name)) hdrTag = 'HDR10 DV';
-    else if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+\b/i.test(name)) hdrTag = 'HDR10+ DV';
-    else if (/\bHDR10\b/i.test(name)) hdrTag = 'HDR10';
-    else if (/\bDolby\s*Vision\b/i.test(name)) hdrTag = 'DV';
-    else if (/(?<![a-zA-Z])DV(?![a-zA-Z])/.test(name)) hdrTag = 'DV';
-    else if (/\bHLG\b/i.test(name)) hdrTag = 'HLG';
-    else if (/\bHDR\b/i.test(name)) hdrTag = 'HDR';
+    if (/\bHDR10\+\b/i.test(stem)) hdrTag = 'HDR10+';
+    else if (/\bHDR10\s+DV\b|\bDV\s+HDR10\b/i.test(stem)) hdrTag = 'HDR10 DV';
+    else if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+\b/i.test(stem)) hdrTag = 'HDR10+ DV';
+    else if (/\bHDR10\b/i.test(stem)) hdrTag = 'HDR10';
+    else if (/\bDolby\s*Vision\b/i.test(stem)) hdrTag = 'DV';
+    else if (/(?<![a-zA-Z])DV(?![a-zA-Z])/.test(stem)) hdrTag = 'DV';
+    else if (/\bHLG\b/i.test(stem)) hdrTag = 'HLG';
+    else if (/\bHDR\b/i.test(stem)) hdrTag = 'HDR';
   }
 
   let audioTag = '';
@@ -462,132 +462,50 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     }
   }
 
-  let releaseGroupTag = '';
-  let sourceTag = '';
-  if (/\b(BDRemux|BD[-\s]?Remux|BluRay[-\s]?Remux|Remux)\b/i.test(name)) sourceTag = 'Remux';
-  else if (/\b(BDRip|BluRay|Blu-Ray|Bluray)\b|\bBD(?=[-\s]?\d{3,4}p)/i.test(name)) sourceTag = 'Bluray';
-  else if (/\b(WEB-DL|WEBDL)\b/i.test(name)) sourceTag = 'WEBDL';
-  else if (/\b(WEBRip|WEB-Rip)\b/i.test(name)) sourceTag = 'WEBRip';
-  else if (/\bWEB\b/i.test(name)) sourceTag = 'WEB';
-  else if (/\bHDTV\b/i.test(name)) sourceTag = 'HDTV';
-  else if (/\bPDTV\b/i.test(name)) sourceTag = 'PDTV';
-  else if (/\bDVD\b/i.test(name)) sourceTag = 'DVD';
-  else if (/\bSDTV\b/i.test(name)) sourceTag = 'SDTV';
-  else if (/\bHDCAM\b/i.test(name)) sourceTag = 'HDCAM';
+  const found = SOURCES.find(([re]) => re.test(tech));
+  const sourceTag = found ? found[1] : '';
+
+  let editionTag = '';
+  const editionMatch = name.match(EDITION) || tech.match(EDITION);
+  if (editionMatch) {
+    editionTag = editionMatch[0].replace(/\s+/g, ' ').trim();
+    name = name.replace(EDITION, '').trim();
+  }
+  if (!editionTag && videoStream) {
+    const embeddedEdition = String((videoStream.tags && videoStream.tags.title) || '').match(EDITION);
+    if (embeddedEdition) editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
+  }
 
   let year = '';
-  const yearMatch = name.match(/\((\d{4}(?:-\d{4})?)\)/);
+  const yearMatch = name.match(/\((\d{4}(?:-\d{4})?)\)/) || name.match(/\s((?:19|20)\d{2})$/);
   if (yearMatch) {
     [, year] = yearMatch;
     name = name.replace(yearMatch[0], '').trim();
   }
 
-  const editionPattern = new RegExp('\\b(Extended\\s+Cut|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
-    + '|Uncut|Special\\s+Edition|Ultimate\\s+Edition|Redux)\\b', 'gi');
-  let editionTag = '';
-  const editionMatch = name.match(editionPattern);
-  if (editionMatch) {
-    editionTag = editionMatch[0].replace(/\s+/g, ' ').trim();
-    name = name.replace(editionPattern, '').trim();
-  }
-
-  const stuckGroupPattern = new RegExp(
-    `\\s-([^\\s()][^()]*?)\\s*(?=\\([^()]*(?:${TECH_IN_PARENS})[^()]*\\)\\s*$)`,
-    'i',
-  );
-  const stuckGroupMatch = name.match(stuckGroupPattern);
-  if (stuckGroupMatch) {
-    const candidate = stuckGroupMatch[1].trim();
-    if (candidate.length >= 2 && !isTechToken(candidate) && !/\s{2,}/.test(candidate)) {
-      releaseGroupTag = candidate;
-      name = name.replace(stuckGroupPattern, '').trim();
-    }
-  }
-
-  name = name.replace(new RegExp(`\\(([^()]*(?:${TECH_IN_PARENS})[^()]*)\\)`, 'gi'), (match, inner: string) => {
-    const lastSepIdx = inner.lastIndexOf(' - ');
-    if (lastSepIdx !== -1) {
-      let candidate = inner.slice(lastSepIdx + 3).trim();
-      const stuckPrefix = candidate.match(new RegExp('^(\\d{3,4}p|HEVC|H\\.264|H\\.265|x26[45]|AVC|AV1|WEBDL|WEBRip'
-        + '|WEB|BluRay|Bluray|Remux|HDTV|Opus|FLAC|DTS|TrueHD|AC3|EAC3|DDP|AAC)-(.+)$', 'i'));
-      if (stuckPrefix) [, , candidate] = stuckPrefix;
-      if (candidate.length >= 2 && !isTechToken(candidate) && !/\s{2,}/.test(candidate) && !releaseGroupTag) {
-        releaseGroupTag = candidate;
-      }
-    }
-    return '';
-  }).trim();
-
-  name = name
-    .replace(/[(]\s*(?:Multi[-\s]?Subs?|MSubs?|Multiple Subtitles?|Dual[-\s]?Audio|Multi[-\s]?Audio)\s*[)]/gi, '')
-    .trim();
+  // Whatever is left in the last parentheses of the title, like "(Part 2)", goes to ${notes}.
+  const audioOrSubsNote = /\(\s*(?:Multi[-\s]?Subs?|MSubs?|Multiple Subtitles?|(?:Dual|Multi)[-\s]?Audio)\s*\)/gi;
+  name = name.replace(audioOrSubsNote, '').trim();
   let notes = '';
   const parenMatch = name.match(/\(([^()]+)\)\s*$/);
   if (parenMatch) {
-    notes = stripTechTags(parenMatch[1]);
-    name = name.replace(/\(([^()]+)\)\s*$/, '').trim();
+    notes = parenMatch[1].trim();
+    name = name.slice(0, parenMatch.index).trim();
   }
 
-  if (!editionTag && videoStream) {
-    const rawTitle = String((videoStream.tags && videoStream.tags.title) || '');
-    const embeddedEdition = rawTitle.match(editionPattern);
-    if (embeddedEdition) editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
+  // Episodes: "Show S01E02 Title" becomes "Show - S01E02 - Title", "Episode 2" after the code is dropped.
+  name = name.replace(/(S\d{2}E\d{2,4}(?:[-+]?E\d{2,4})*)[\s-]*Episode\s*\d{1,3}\b\.?/gi, '$1');
+  const episode = name.match(/S(\d{2})\s?E(\d{2,4}(?:[-+]?E\d{2,4})*)/i);
+  if (episode) {
+    const code = `S${episode[1]}E${episode[2]}`.toUpperCase();
+    const series = name.slice(0, episode.index).replace(/[\s-]+$/, '').trim();
+    const episodeTitle = name.slice((episode.index as number) + episode[0].length).replace(/^[\s-]+/, '').trim();
+    const needsHyphen = episodeTitle !== '' || /\s-\s/.test(series);
+    const seriesSep = needsHyphen ? ' - ' : ' ';
+    name = [series, code].filter(Boolean).join(seriesSep) + (episodeTitle ? ` - ${episodeTitle}` : '');
+    if (versionTag) name = name.replace(code, `${code}${versionTag}`);
   }
-
-  name = name.replace(/(S\d{2}E\d{2,4}(?:[-+]E\d{2,4})?)[\s._-]*Episode[\s._]*\d{1,3}\b\.?/gi, '$1');
-
-  const epTitleSep = '\x00EP_TITLE_SEP\x00';
-  const epSepRegex = /(S\d{2}E\d{2,4}(?:[-+]E\d{2,4})?)[\s-]*(\S)/i;
-  if (epSepRegex.test(name)) name = name.replace(epSepRegex, `$1${epTitleSep}$2`);
-
-  const leadingBracketMatch = name.match(/^\[([^\]]+)\]\s*/);
-  if (leadingBracketMatch && !isBracketedMovieTitle && !releaseGroupTag
-    && !isTechToken(leadingBracketMatch[1].trim())) {
-    releaseGroupTag = leadingBracketMatch[1].trim();
-  }
-  if (!isBracketedMovieTitle) name = name.replace(/^\[[^\]]+\]\s*/g, '');
-  name = name.replace(/\[[A-F0-9]{6,8}\]/gi, '');
-
-  const groupName = '[a-zA-Z0-9\\u0400-\\u04FF_.-]+(?: [a-zA-Z0-9\\u0400-\\u04FF_.-]+)*';
-  const techPrefix = '(?:\\d{3,4}p|HEVC|H\\.264|H\\.265|x26[45]|AVC|AV1|WEBDL|WEBRip|WEB|BluRay|Bluray|Remux|HDTV'
-    + '|Opus|FLAC|DTS|TrueHD|AC3|EAC3|DDP|AAC)';
-  const groupChainRegex = new RegExp(`(?:${techPrefix}-)+(${groupName})$`, 'i');
-  const releaseGroupMatch = name.match(groupChainRegex);
-  if (releaseGroupMatch && releaseGroupMatch[1].trim().length >= 2 && !releaseGroupTag
-    && !isTechToken(releaseGroupMatch[1])) {
-    releaseGroupTag = releaseGroupMatch[1].trim();
-    name = name.replace(groupChainRegex, '').trim();
-  }
-
-  name = removeTokens(name);
-
-  const hasEpisodeTitle = name.includes(epTitleSep);
-  const epCodeMatch = name.match(/S\d{2}[\s]?E\d{2,4}(?:[-+]E\d{2,4})?/i);
-  if (epCodeMatch) {
-    name = name.replace(epCodeMatch[0], epCodeMatch[0].replace(/S(\d{2})\s+E(\d{2,4})/, 'S$1E$2'));
-    const epCodeIdx = name.indexOf(epCodeMatch[0].replace(/S(\d{2})\s+E(\d{2,4})/, 'S$1E$2'));
-    const rawTitlePart = name.substring(0, epCodeIdx);
-    const titlePart = rawTitlePart.replace(/\s*-\s*$/, '').trim();
-    const titleHasHyphen = /\s-\s/.test(titlePart);
-    const hasHyphenBeforeEp = /\s+-\s*$/.test(rawTitlePart);
-    const needsHyphen = hasEpisodeTitle || titleHasHyphen;
-    if (needsHyphen && !hasHyphenBeforeEp) name = name.replace(/\s+(?=S\d{2}E\d{2})/i, ' - ');
-    else if (!needsHyphen && hasHyphenBeforeEp) name = name.replace(/\s+-\s+(?=S\d{2}E\d{2})/i, ' ');
-  }
-  name = name.split(epTitleSep).join(' - ');
-
-  name = name.replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|vs)\.(?=\s)/gi, '$1DOT');
-  name = name.replace(/\.([a-z]{2,4})(?=\s|-|pt|$)/gi, 'DOT$1');
-  name = name.replace(/[._]/g, ' ');
-  name = name.replace(/DOT/g, '.');
-  if (!isBracketedMovieTitle) name = name.replace(/\[[^\]]*\]/g, '');
-  name = name.replace(/\s*\+\s*/g, ' ').trim();
-  name = name.replace(/\s+/g, ' ').trim();
-  name = name.replace(/[\s-]+$/, '').trim();
-  name = name.replace(/\s+-+\s*$/, '').trim();
-  name = name.replace(/(\s+-){2,}/g, ' -').trim();
-  name = name.replace(/-{2,}/g, '-');
-  name = name.replace(/\s-\s-\s/g, ' - ');
+  name = name.replace(/\s+/g, ' ').replace(/[\s-]+$/, '').trim();
 
   const resMap: Record<string, string> = {
     '480p': '480p',
@@ -599,28 +517,14 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     DCI4K: '2160p',
     '8KUHD': '8K',
   };
-  const resMatch = name.match(/\b(480p|576p|720p|1080p|1440p|2160p)\b/i);
-  const resolution = resMatch ? resMatch[0] : (resMap[fileObj.video_resolution || ''] || '');
+  const resMatch = tech.match(/\b(480p|576p|720p|1080p|1440p|2160p)\b/i);
+  const resolution = resMatch ? resMatch[1] : (resMap[fileObj.video_resolution || ''] || '');
   const sourceResolution = sourceTag && resolution ? `${sourceTag}-${resolution}` : sourceTag || resolution;
-
-  if (!releaseGroupTag || /^(sonarr|radarr|lidarr|readarr)$/i.test(releaseGroupTag.trim())) {
-    releaseGroupTag = opts.unknownGroup;
-  }
-
-  if (resMatch) name = name.replace(resMatch[0], '').replace(/\s+/g, ' ').trim();
-  name = name.replace(/\s+-\s+$/, '').trim();
-
-  let movieVersion = '';
-  if (versionTag) {
-    const epVer = /(S\d{2}E\d{2,4}(?:[-+]E\d{2,4})?)(?![v\d])/i;
-    if (epVer.test(name)) name = name.replace(epVer, `$1${versionTag}`);
-    else movieVersion = versionTag;
-  }
 
   return fillTemplate(opts.template, {
     title: name,
     year,
-    version: movieVersion,
+    version: episode ? '' : versionTag,
     notes,
     edition: editionTag,
     audioLanguages: audioLanguagesTag,
@@ -631,7 +535,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     hdr: hdrTag,
     videoCodec: videoCodecTag,
     audioCodec: audioTag,
-    releaseGroup: releaseGroupTag,
+    releaseGroup: parts.group || opts.unknownGroup,
   }) + ext;
 };
 

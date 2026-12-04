@@ -51,6 +51,50 @@ describe('cleanMediaRenames buildCleanName', () => {
     });
   });
 
+  it('should fill in short names that are missing parts from the file', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean('Dust Road (1979).mkv', streams)).toBe('Dust Road (1979) (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Harbor Lights - S01E02 - Low Tide.mkv', streams))
+      .toBe('Harbor Lights - S01E02 - Low Tide (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('S01E02.mkv', streams)).toBe('S01E02 (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Dust Road.mkv', streams, { unknownGroup: '' })).toBe('Dust Road (1080p H.264).mkv');
+  });
+
+  it('should keep hyphens in titles', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean('Harbor Lights - S01E02 - Half-Life.mkv', streams))
+      .toBe('Harbor Lights - S01E02 - Half-Life (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Grid.Runner.S02E05.Neon-Lights.720p.HDTV.x264-GRPD.mkv', streams, {}, '720p'))
+      .toBe('Grid Runner - S02E05 - Neon-Lights (HDTV-720p H.264 - GRPD).mkv');
+    expect(clean('Half-Life (2001).mkv', streams)).toBe('Half-Life (2001) (1080p H.264 - UnknownGroup).mkv');
+  });
+
+  it('should leave names that are short but already filled in unchanged', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    ['Dust Road (1979) (1080p H.264 - UnknownGroup).mkv', 'S01E02 (1080p H.264 - UnknownGroup).mkv']
+      .forEach((name) => expect(clean(name, streams)).toBe(name));
+  });
+
+  it('should read Sonarr and Radarr default names', () => {
+    expect(clean('Harbor Lights - S01E02 - Low Tide [WEBDL-1080p][x264]-GRPF.mkv', [video(), audio('aac', 2, 'eng')]))
+      .toBe('Harbor Lights - S01E02 - Low Tide (WEBDL-1080p H.264 - GRPF).mkv');
+    expect(clean('Dust Road (1979) [Bluray-1080p].mkv', [video(), audio('aac', 2, 'eng')]))
+      .toBe('Dust Road (1979) (Bluray-1080p H.264 - UnknownGroup).mkv');
+  });
+
+  it('should read repacks, editions, multi-episode codes and hyphenated groups from scene names', () => {
+    const streams = [video(), audio('eac3', 6, 'eng')];
+    expect(clean('Paper.Moons.2023.REPACK.1080p.BluRay.x264-GRPC.mkv', streams))
+      .toBe('Paper Moons (2023) (Bluray-1080p REPACK H.264 DDP 5.1 - GRPC).mkv');
+    expect(clean('Paper.Moons.2023.Directors.Cut.1080p.BluRay.x264-GRPC.mkv', streams, {
+      template: '${title} (${year}) {${edition}} (${sourceResolution} - ${releaseGroup})',
+    })).toBe('Paper Moons (2023) {Directors Cut} (Bluray-1080p - GRPC).mkv');
+    expect(clean('Show.Name.S01E02E03.Title.720p.HDTV.x264-GRPQ.mkv', streams))
+      .toBe('Show Name - S01E02E03 - Title (HDTV-720p H.264 DDP 5.1 - GRPQ).mkv');
+    expect(clean('Movie.Title.2020.1080p.WEB-DL.DDP5.1.H.264-GRP-HD.mkv', streams))
+      .toBe('Movie Title (2020) (WEBDL-1080p H.264 DDP 5.1 - GRP-HD).mkv');
+  });
+
   it('should clean scene style episode names', () => {
     expect(clean(
       'Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv',
