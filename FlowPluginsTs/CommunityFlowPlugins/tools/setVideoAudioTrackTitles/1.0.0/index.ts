@@ -63,13 +63,13 @@ const details = (): IpluginDetails => ({
         type: 'dropdown',
         options: [
           'short',
-          'radarr',
+          'specific',
         ],
       },
       tooltip: `How \${source} is written.
-      \\nshort - WEB-DL and WEBRip become WEB, Remux becomes Bluray. Other sources as in radarr.
-      \\nradarr - Radarr's quality source names: WEBDL, WEBRip, Bluray, Remux, BR-DISK, HDTV, Raw-HD, SDTV, DVD,
-      DVDSCR, TELECINE, TELESYNC, CAM, WORKPRINT.`,
+      \\nshort - WEB-DL and WEBRip become WEB, Remux becomes Bluray. Other sources as in specific.
+      \\nspecific - each source by its own name, the same names Radarr uses: WEBDL, WEBRip, Bluray, Remux,
+      BR-DISK, HDTV, Raw-HD, SDTV, DVD, DVDSCR, TELECINE, TELESYNC, CAM, WORKPRINT.`,
     },
     {
       label: 'Capital K In Kbps',
@@ -206,7 +206,7 @@ const SOURCES: [RegExp, string, string][] = [
 const findSource = (tech: string, names: string): string => {
   const found = SOURCES.find(([re]) => re.test(tech));
   if (!found) return '';
-  return names === 'radarr' ? found[1] : found[2];
+  return names === 'specific' ? found[1] : found[2];
 };
 
 // Scene names use dots or underscores instead of spaces. Dots in "H.264" and "5.1" are kept.

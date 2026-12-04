@@ -67,14 +67,14 @@ describe('setVideoAudioTrackTitles video titles', () => {
       { sourceNames },
     ).source;
     expect(source('Paper Moons (2023) (WEBDL-1080p x264 - GRPC).mkv', 'short')).toBe('WEB');
-    expect(source('Paper Moons (2023) (WEBDL-1080p x264 - GRPC).mkv', 'radarr')).toBe('WEBDL');
+    expect(source('Paper Moons (2023) (WEBDL-1080p x264 - GRPC).mkv', 'specific')).toBe('WEBDL');
     expect(source('Paper.Moons.2023.1080p.WEBRip.x264-GRPC.mkv', 'short')).toBe('WEB');
-    expect(source('Paper.Moons.2023.1080p.WEBRip.x264-GRPC.mkv', 'radarr')).toBe('WEBRip');
+    expect(source('Paper.Moons.2023.1080p.WEBRip.x264-GRPC.mkv', 'specific')).toBe('WEBRip');
     expect(source('Paper Moons (2023) (Remux-2160p HEVC - GRPC).mkv', 'short')).toBe('Bluray');
-    expect(source('Paper Moons (2023) (Remux-2160p HEVC - GRPC).mkv', 'radarr')).toBe('Remux');
-    expect(source('Paper.Moons.2023.DVDRip.x264-GRPC.mkv', 'radarr')).toBe('DVD');
-    expect(source('Paper.Moons.2023.720p.HDCAM.x264-GRPC.mkv', 'radarr')).toBe('CAM');
-    expect(source('Paper.Moons.2023.1080p.HDTS.x264-GRPC.mkv', 'radarr')).toBe('TELESYNC');
+    expect(source('Paper Moons (2023) (Remux-2160p HEVC - GRPC).mkv', 'specific')).toBe('Remux');
+    expect(source('Paper.Moons.2023.DVDRip.x264-GRPC.mkv', 'specific')).toBe('DVD');
+    expect(source('Paper.Moons.2023.720p.HDCAM.x264-GRPC.mkv', 'specific')).toBe('CAM');
+    expect(source('Paper.Moons.2023.1080p.HDTS.x264-GRPC.mkv', 'specific')).toBe('TELESYNC');
   });
 
   it('should capitalize the k in Kbps when asked', () => {
@@ -178,7 +178,7 @@ describe('setVideoAudioTrackTitles plugin', () => {
       {
         codec_type: 'audio', codec_name: 'opus', channels: 6, channel_layout: '5.1', tags: { BPS: '288000' },
       },
-    ], { sourceNames: 'radarr', capitalKbps: true, channelLayout: 'all' });
+    ], { sourceNames: 'specific', capitalKbps: true, channelLayout: 'all' });
     plugin(args);
 
     expect(mockSpawnSync.mock.calls[0][1]).toEqual([

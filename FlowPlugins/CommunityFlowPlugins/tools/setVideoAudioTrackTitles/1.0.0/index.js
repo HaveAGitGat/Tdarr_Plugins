@@ -49,10 +49,10 @@ var details = function () { return ({
                 type: 'dropdown',
                 options: [
                     'short',
-                    'radarr',
+                    'specific',
                 ],
             },
-            tooltip: "How ${source} is written.\n      \\nshort - WEB-DL and WEBRip become WEB, Remux becomes Bluray. Other sources as in radarr.\n      \\nradarr - Radarr's quality source names: WEBDL, WEBRip, Bluray, Remux, BR-DISK, HDTV, Raw-HD, SDTV, DVD,\n      DVDSCR, TELECINE, TELESYNC, CAM, WORKPRINT.",
+            tooltip: "How ${source} is written.\n      \\nshort - WEB-DL and WEBRip become WEB, Remux becomes Bluray. Other sources as in specific.\n      \\nspecific - each source by its own name, the same names Radarr uses: WEBDL, WEBRip, Bluray, Remux,\n      BR-DISK, HDTV, Raw-HD, SDTV, DVD, DVDSCR, TELECINE, TELESYNC, CAM, WORKPRINT.",
         },
         {
             label: 'Capital K In Kbps',
@@ -175,7 +175,7 @@ var findSource = function (tech, names) {
     });
     if (!found)
         return '';
-    return names === 'radarr' ? found[1] : found[2];
+    return names === 'specific' ? found[1] : found[2];
 };
 // Scene names use dots or underscores instead of spaces. Dots in "H.264" and "5.1" are kept.
 var undot = function (name) { return name
