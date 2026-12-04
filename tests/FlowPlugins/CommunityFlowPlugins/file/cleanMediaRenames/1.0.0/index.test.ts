@@ -1,0 +1,247 @@
+/* eslint-disable import/first, no-template-curly-in-string */
+import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
+
+const mockFileMoveOrCopy = jest.fn();
+
+jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/fileMoveOrCopy', () => ({
+  __esModule: true,
+  default: mockFileMoveOrCopy,
+}));
+
+import { buildCleanName, plugin } from
+  '../../../../../../FlowPluginsTs/CommunityFlowPlugins/file/cleanMediaRenames/1.0.0/index';
+
+const template = '${title} (${year}) [${version}] (${notes}) '
+  + '(${audioLanguages} ${sourceResolution} ${repack} ${hdr} ${videoCodec} ${audioCodec} - ${releaseGroup})';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Stream = Record<string, any>;
+
+const video = (codec = 'h264', extra: Stream = {}): Stream => ({ codec_type: 'video', codec_name: codec, ...extra });
+const audio = (codec: string, channels: number, language: string, profile = ''): Stream => ({
+  codec_type: 'audio', codec_name: codec, channels, profile, tags: { language },
+});
+
+const clean = (
+  fileName: string,
+  streams: Stream[],
+  options: Partial<Parameters<typeof buildCleanName>[1]> = {},
+  resolution = '1080p',
+): string => buildCleanName(
+  { _id: `/media/${fileName}`, ffProbeData: { streams }, video_resolution: resolution },
+  {
+    template,
+    primaryLanguages: ['eng', 'swe'],
+    unknownGroup: 'UnknownGroup',
+    sourceTitle: null,
+    sniffEncoder: () => 'none',
+    ...options,
+  },
+);
+
+describe('cleanMediaRenames buildCleanName', () => {
+  it('should leave already clean names unchanged', () => {
+    const names = [
+      'Night Harbor - S03E03 - eps3 2 relay.so (WEBDL-1080p H.264 DDP 5.1 - GRPA).mkv',
+      'Quiet Signals - S01E21 - Red Door (WEBDL-1080p H.264 DDP 5.1 - GrpB).mkv',
+      'Paper Moons (2023) (Bluray-1080p H.264 DDP 5.1 - GRPC).mkv',
+    ];
+    names.forEach((name) => {
+      expect(clean(name, [video(), audio('eac3', 6, 'eng')])).toBe(name);
+    });
+  });
+
+  it('should fill in short names that are missing parts from the file', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean('Mad Max (1979).mkv', streams)).toBe('Mad Max (1979) (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Show - S01E02 - Title.mkv', streams))
+      .toBe('Show - S01E02 - Title (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('S01E02.mkv', streams)).toBe('S01E02 (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Dust Road.mkv', streams, { unknownGroup: '' })).toBe('Dust Road (1080p H.264).mkv');
+  });
+
+  it('should keep hyphens in titles', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean('Show - S01E02 - X-Men.mkv', streams))
+      .toBe('Show - S01E02 - X-Men (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Grid.Runner.S02E05.Neon-Lights.720p.HDTV.x264-GRPD.mkv', streams, {}, '720p'))
+      .toBe('Grid Runner - S02E05 - Neon-Lights (HDTV-720p H.264 - GRPD).mkv');
+    expect(clean('Half-Life (2001).mkv', streams)).toBe('Half-Life (2001) (1080p H.264 - UnknownGroup).mkv');
+  });
+
+  it('should leave names that are short but already filled in unchanged', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    ['Mad Max (1979) (1080p H.264 - UnknownGroup).mkv', 'S01E02 (1080p H.264 - UnknownGroup).mkv']
+      .forEach((name) => expect(clean(name, streams)).toBe(name));
+  });
+
+  it('should read Sonarr and Radarr default names', () => {
+    expect(clean('Harbor Lights - S01E02 - Low Tide [WEBDL-1080p][x264]-GRPF.mkv', [video(), audio('aac', 2, 'eng')]))
+      .toBe('Harbor Lights - S01E02 - Low Tide (WEBDL-1080p H.264 - GRPF).mkv');
+    expect(clean('Dust Road (1979) [Bluray-1080p].mkv', [video(), audio('aac', 2, 'eng')]))
+      .toBe('Dust Road (1979) (Bluray-1080p H.264 - UnknownGroup).mkv');
+  });
+
+  it('should read repacks, editions, multi-episode codes and hyphenated groups from scene names', () => {
+    const streams = [video(), audio('eac3', 6, 'eng')];
+    expect(clean('Paper.Moons.2023.REPACK.1080p.BluRay.x264-GRPC.mkv', streams))
+      .toBe('Paper Moons (2023) (Bluray-1080p REPACK H.264 DDP 5.1 - GRPC).mkv');
+    expect(clean('Paper.Moons.2023.Directors.Cut.1080p.BluRay.x264-GRPC.mkv', streams, {
+      template: '${title} (${year}) {${edition}} (${sourceResolution} - ${releaseGroup})',
+    })).toBe('Paper Moons (2023) {Directors Cut} (Bluray-1080p - GRPC).mkv');
+    expect(clean('Show.Name.S01E02E03.Title.720p.HDTV.x264-GRPQ.mkv', streams))
+      .toBe('Show Name - S01E02E03 - Title (HDTV-720p H.264 DDP 5.1 - GRPQ).mkv');
+    expect(clean('Movie.Title.2020.1080p.WEB-DL.DDP5.1.H.264-GRP-HD.mkv', streams))
+      .toBe('Movie Title (2020) (WEBDL-1080p H.264 DDP 5.1 - GRP-HD).mkv');
+  });
+
+  it('should clean scene style episode names', () => {
+    expect(clean(
+      'Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv',
+      [video(), audio('eac3', 6, 'eng')],
+    )).toBe('Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv');
+
+    expect(clean(
+      'Some_Show_S03E01_Tomorrow_1080p_DSNP_WEB-DL_DDP5.1_H.264-GrPd.mkv',
+      [video(), audio('eac3', 6, 'eng')],
+    )).toBe('Some Show - S03E01 - Tomorrow (WEBDL-1080p H.264 DDP 5.1 - GrPd).mkv');
+  });
+
+  it('should clean scene style movie names with HDR, Atmos and the year', () => {
+    expect(clean(
+      'Glass.Desert.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.7.1.Atmos-MiXeDGrp.mkv',
+      [
+        video('hevc', {
+          color_transfer: 'smpte2084',
+          side_data_list: [{ side_data_type: 'DOVI configuration record' }],
+        }),
+        audio('truehd', 8, 'eng', 'Dolby TrueHD + Dolby Atmos'),
+      ],
+      {},
+      '4KUHD',
+    )).toBe('Glass Desert Part Two (2024) (Remux-2160p HDR10 DV HEVC TrueHD 7.1 Atmos - MiXeDGrp).mkv');
+  });
+
+  it('should only label Atmos when the audio track itself is Atmos', () => {
+    const name = 'Movie (2026) (Bluray-2160p x265 TrueHD 7.1 Atmos - Group).mkv';
+    const x265 = { sniffEncoder: () => 'x265' };
+    expect(clean(name, [video('hevc'), audio('truehd', 8, 'eng', 'Dolby TrueHD + Dolby Atmos')], x265, '4KUHD'))
+      .toBe(name);
+    expect(clean(name, [video('hevc'), audio('opus', 8, 'eng')], x265, '4KUHD'))
+      .toBe('Movie (2026) (Bluray-2160p x265 Opus 7.1 - Group).mkv');
+  });
+
+  it('should add Dual-Audio and Multi-Audio only with a primary language', () => {
+    const name = 'Show - S01E01 - Pilot (WEBDL-1080p H.264 - Group).mkv';
+    expect(clean(name, [video(), audio('aac', 2, 'jpn'), audio('aac', 2, 'eng')]))
+      .toBe('Show - S01E01 - Pilot (Dual-Audio WEBDL-1080p H.264 - Group).mkv');
+    expect(clean(name, [video(), audio('aac', 2, 'jpn'), audio('aac', 2, 'eng'), audio('aac', 2, 'spa')]))
+      .toBe('Show - S01E01 - Pilot (Multi-Audio WEBDL-1080p H.264 - Group).mkv');
+    expect(clean(name, [video(), audio('aac', 2, 'jpn'), audio('aac', 2, 'ger')])).toBe(name);
+    expect(clean(name, [video(), audio('aac', 2, 'jpn'), audio('aac', 2, 'ger')], { primaryLanguages: ['ger'] }))
+      .toBe('Show - S01E01 - Pilot (Dual-Audio WEBDL-1080p H.264 - Group).mkv');
+  });
+
+  it('should use the unknown group name, or leave the group out when it is empty', () => {
+    const name = 'Show S01E01 (WEBDL-1080p H.264).mkv';
+    expect(clean(name, [video(), audio('aac', 2, 'eng')])).toBe('Show S01E01 (WEBDL-1080p H.264 - UnknownGroup).mkv');
+    expect(clean(name, [video(), audio('aac', 2, 'eng')], { unknownGroup: '' })).toBe(name);
+  });
+
+  it('should follow a custom template', () => {
+    expect(clean(
+      'Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv',
+      [video(), audio('eac3', 6, 'eng')],
+      { template: '${title} [${resolution} ${videoCodec}]' },
+    )).toBe('Show Name - S01E02 - Episode Title [1080p H.264].mkv');
+  });
+
+  it('should use the x264/x265 name only when the encoder is found in the file', () => {
+    const name = 'Movie (2020) (Bluray-1080p x265 - Group).mkv';
+    expect(clean(name, [video('hevc'), audio('aac', 2, 'eng')], { sniffEncoder: () => 'x265' })).toBe(name);
+    expect(clean(name, [video('hevc'), audio('aac', 2, 'eng')], { sniffEncoder: () => 'none' }))
+      .toBe('Movie (2020) (Bluray-1080p HEVC - Group).mkv');
+  });
+
+  it('should take the codec from the Sonarr/Radarr release name when the filename has none', () => {
+    expect(clean(
+      'Movie (2020) (Bluray-1080p - Group).mkv',
+      [video('hevc'), audio('aac', 2, 'eng')],
+      { sourceTitle: 'Movie.2020.1080p.BluRay.x265-Group', sniffEncoder: () => 'x265' },
+    )).toBe('Movie (2020) (Bluray-1080p x265 - Group).mkv');
+  });
+});
+
+describe('cleanMediaRenames plugin', () => {
+  const makeArgs = (fileName: string, inputs: Record<string, unknown> = {}): IpluginInputArgs => ({
+    inputs: { detectEncoder: false, ...inputs },
+    variables: {} as IpluginInputArgs['variables'],
+    inputFileObj: {
+      _id: `/media/${fileName}`,
+      video_resolution: '1080p',
+      ffProbeData: { streams: [video(), audio('eac3', 6, 'eng')] },
+    },
+    jobLog: jest.fn(),
+    deps: { axios: jest.fn() },
+  } as unknown as IpluginInputArgs);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFileMoveOrCopy.mockResolvedValue(true);
+  });
+
+  it('should rename the file and return the new path', async () => {
+    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv');
+    const result = await plugin(args);
+    const newPath = '/media/Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv';
+
+    expect(mockFileMoveOrCopy).toHaveBeenCalledWith(expect.objectContaining({
+      operation: 'move',
+      sourcePath: '/media/Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv',
+      destinationPath: newPath,
+    }));
+    expect(result.outputFileObj._id).toBe(newPath);
+    expect(result.outputNumber).toBe(1);
+  });
+
+  it('should not rename on a dry run', async () => {
+    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', { dryRun: true });
+    const result = await plugin(args);
+
+    expect(mockFileMoveOrCopy).not.toHaveBeenCalled();
+    expect(result.outputFileObj._id).toBe(args.inputFileObj._id);
+  });
+
+  it('should do nothing when the name is already clean', async () => {
+    const args = makeArgs('Show Name - S01E02 - Episode Title (WEBDL-1080p H.264 DDP 5.1 - GROUP).mkv');
+    await plugin(args);
+
+    expect(mockFileMoveOrCopy).not.toHaveBeenCalled();
+  });
+
+  it('should not call Sonarr or Radarr without a URL and key', async () => {
+    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv');
+    await plugin(args);
+
+    expect(args.deps.axios).not.toHaveBeenCalled();
+  });
+
+  it('should rescan Sonarr after renaming', async () => {
+    const axios = jest.fn()
+      .mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ data: [{ id: 7, title: 'Show Name', path: '/media' }] })
+      .mockResolvedValueOnce({ data: {} });
+    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', {
+      sonarrUrl: 'http://sonarr:8989/',
+      sonarrApiKey: 'key',
+    });
+    args.deps.axios = axios;
+    await plugin(args);
+
+    expect(axios).toHaveBeenLastCalledWith(expect.objectContaining({
+      method: 'post',
+      url: 'http://sonarr:8989/api/v3/command',
+      data: { name: 'RescanSeries', seriesId: 7 },
+    }));
+  });
+});
