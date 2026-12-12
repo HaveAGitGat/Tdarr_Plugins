@@ -406,7 +406,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     return response;
   }
 
-  if (inputs.Target_bitrate_modifier >= 1) {
+  if (inputs.target_bitrate_modifier >= 1) {
     response.processFile = false;
     response.infoLog += '☒ Target bitrate modifier has been set to 1 or higher. Will not encode. Exiting\n';
     return response;
