@@ -1,6 +1,5 @@
 /* eslint-disable no-await-in-loop */
 module.exports.dependencies = ['axios@0.27.2', '@cospired/i18n-iso-languages@4.2.0'];
-// tdarrSkipTest
 const details = () => ({
   id: 'Tdarr_Plugin_henk_Keep_Native_Lang_Plus_Eng',
   Stage: 'Pre-processing',
@@ -8,11 +7,11 @@ const details = () => ({
   Type: 'Audio',
   Operation: 'Transcode',
   Description: `This plugin will remove all language audio tracks except the 'native'
-     (requires TMDB api key) and English.
+     (from Radarr/Sonarr, or TMDB as a fallback) and English.
     'Native' languages are the ones that are listed on imdb. It does an API call to 
     Radarr, Sonarr to check if the movie/series exists and grabs the IMDB id. As a last resort it 
     falls back to the IMDB id in the filename.`,
-  Version: '1.2',
+  Version: '1.4',
   Tags: 'pre-processing,configurable',
   Inputs: [
     {
@@ -48,7 +47,9 @@ const details = () => ({
         type: 'text',
       },
       tooltip:
-        'Input your TMDB api (v3) key here. (https://www.themoviedb.org/)',
+        'Input your TMDB api (v3) key here. (https://www.themoviedb.org/)'
+        + ' Only used with Sonarr, when it finds no match, returns no original language (e.g. Sonarr v3)'
+        + ' or returns English, which it also uses for languages it does not support.',
     },
     {
       name: 'radarr_api_key',
@@ -117,9 +118,27 @@ const normalizeUrl = (url) => {
   return `http://${url}`;
 };
 
-const processStreams = (result, file, user_langs) => {
-  // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
-  const languages = require('@cospired/i18n-iso-languages');
+// Converts a language tag such as en, en-US or fra to its ISO 639-2/B code (eng, fre)
+const normalizeLang = (languages, code) => {
+  if (!code) return '';
+  const base = String(code).trim().toLowerCase().split(/[-_]/)[0];
+  const alpha3 = languages.toAlpha3B(base) || base;
+  // Bokmål and Nynorsk count as Norwegian
+  return ['nob', 'nno'].includes(alpha3) ? 'nor' : alpha3;
+};
+
+// Radarr/Sonarr language names that the language package doesn't recognise
+const arrLanguageCodes = {
+  Flemish: 'nl',
+  Greek: 'el',
+  Hebrew: 'he',
+  'Portuguese (Brazil)': 'pt',
+  'Spanish (Latino)': 'es',
+};
+
+const getArrLanguageCode = (languages, name) => arrLanguageCodes[name] || languages.getAlpha2Code(name, 'en');
+
+const processStreams = (languages, result, file, user_langs) => {
   const tracks = {
     keep: [],
     remove: [],
@@ -132,15 +151,14 @@ const processStreams = (result, file, user_langs) => {
 
   let langs = [];
 
-  langs.push(languages.alpha2ToAlpha3B(langsTemp));
+  const nativeLang = normalizeLang(languages, langsTemp);
+  langs.push(nativeLang);
 
   // Some console reporting for clarification of what the plugin is using and reporting.
-  response.infoLog += `Original language: ${langsTemp}, Using code: ${languages.alpha2ToAlpha3B(
-    langsTemp,
-  )}\n`;
+  response.infoLog += `Original language: ${langsTemp}, Using code: ${nativeLang}\n`;
 
   if (user_langs) {
-    langs = langs.concat(user_langs);
+    langs = langs.concat(user_langs.map((l) => normalizeLang(languages, l)));
   }
   if (!langs.includes('eng')) langs.push('eng');
   if (!langs.includes('und')) langs.push('und');
@@ -164,19 +182,19 @@ const processStreams = (result, file, user_langs) => {
         continue;
       }
       if (stream.tags.language) {
-        if (langs.includes(stream.tags.language)) {
+        const streamLang = normalizeLang(languages, stream.tags.language);
+        if (langs.includes(streamLang)) {
           tracks.keep.push(streamIndex);
         } else {
           tracks.remove.push(streamIndex);
           response.preset += `-map -0:a:${streamIndex} `;
-          tracks.remLangs += `${languages.getName(
-            stream.tags.language,
-            'en',
-          )}, `;
+          tracks.remLangs += `${languages.getName(streamLang, 'en')}, `;
         }
         streamIndex += 1;
       } else {
         response.infoLog += `☒No language tag found on audio track ${streamIndex}. Keeping it. \n`;
+        tracks.keep.push(streamIndex);
+        streamIndex += 1;
       }
     }
   }
@@ -234,6 +252,8 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
   inputs = lib.loadDefaultValues(inputs, details);
   // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
   const axios = require('axios').default;
+  // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
+  const languages = require('@cospired/i18n-iso-languages');
 
   response.container = `.${file.container}`;
   let prio = ['radarr', 'sonarr'];
@@ -272,9 +292,7 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
           if (radarrResult) {
             imdbId = radarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Radarr \n`;
-            // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
-            const languages = require('@cospired/i18n-iso-languages');
-            tmdbResult = { original_language: languages.getAlpha2Code(radarrResult.originalLanguage.name, 'en') };
+            tmdbResult = { original_language: getArrLanguageCode(languages, radarrResult.originalLanguage.name) };
           } else {
             response.infoLog += "Couldn't grab ID from Radarr \n";
             imdbId = fileNameEncoded;
@@ -298,17 +316,23 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
           if (sonarrResult) {
             imdbId = sonarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Sonarr \n`;
+            const originalLanguage = getArrLanguageCode(languages, sonarrResult.originalLanguage?.name);
+            if (originalLanguage) tmdbResult = { original_language: originalLanguage };
           } else {
             response.infoLog += "Couldn't grab ID from Sonarr \n";
             imdbId = fileNameEncoded;
           }
-          tmdbResult = await tmdbApi(imdbId, inputs.api_key, axios);
+          // Sonarr v3 returns no original language, and v4 returns English for languages it doesn't support
+          if (!tmdbResult || (tmdbResult.original_language === 'en' && inputs.api_key)) {
+            tmdbResult = await tmdbApi(imdbId, inputs.api_key, axios) || tmdbResult;
+          }
         }
     }
   }
 
   if (tmdbResult) {
     const tracks = processStreams(
+      languages,
       tmdbResult,
       file,
       inputs.user_langs ? inputs.user_langs.split(',') : '',
