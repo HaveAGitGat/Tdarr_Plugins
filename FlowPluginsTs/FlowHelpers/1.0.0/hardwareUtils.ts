@@ -113,10 +113,13 @@ export const hasEncoder = async ({
 
 // With more than one render device (e.g. iGPU + dGPU, or a virtual KMS device),
 // the first one is not always able to encode, so use the first device that can.
-const getVaapiRenderDevice = async (targetCodec: string, args: IpluginInputArgs): Promise<string> => {
+const getVaapiRenderDevice = async (
+  targetCodec: string,
+  args: IpluginInputArgs,
+): Promise<{ device: string, probedEnabled?: boolean }> => {
   const devices = getRenderDevices();
   if (devices.length <= 1) {
-    return devices[0] || defaultVaapiDevice;
+    return { device: devices[0] || defaultVaapiDevice };
   }
   // eslint-disable-next-line no-restricted-syntax
   for (const device of devices) {
@@ -131,10 +134,10 @@ const getVaapiRenderDevice = async (targetCodec: string, args: IpluginInputArgs)
     });
     if (works) {
       args.jobLog(`Using VAAPI render device ${device}`);
-      return device;
+      return { device, probedEnabled: true };
     }
   }
-  return devices[0];
+  return { device: devices[0], probedEnabled: false };
 };
 
 interface IgpuEncoder {
@@ -247,7 +250,8 @@ export const getEncoder = async ({
     args.workerType
     && args.workerType.includes('gpu')
     && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec))) {
-    const vaapiInputArgs = getVaapiInputArgs(await getVaapiRenderDevice(targetCodec, args));
+    const initialVaapiDevice = getRenderDevices()[0] || defaultVaapiDevice;
+    const vaapiInputArgs = getVaapiInputArgs(initialVaapiDevice);
 
     const gpuEncoders: IgpuEncoder[] = [
       {
@@ -398,8 +402,14 @@ export const getEncoder = async ({
         throw new Error(`Could not find encoder ${targetCodec} for hardware ${hardwareType}`);
       }
 
+      const selected = filteredGpuEncoders[idx];
+      if (selected.encoder.includes('vaapi')) {
+        const { device } = await getVaapiRenderDevice(targetCodec, args);
+        selected.inputArgs = getVaapiInputArgs(device);
+      }
+
       return {
-        ...filteredGpuEncoders[idx],
+        ...selected,
         isGpu: true,
         enabledDevices: [],
       };
@@ -409,6 +419,16 @@ export const getEncoder = async ({
 
     // eslint-disable-next-line no-restricted-syntax
     for (const gpuEncoder of filteredGpuEncoders) {
+      if (gpuEncoder.encoder.includes('vaapi')) {
+        // eslint-disable-next-line no-await-in-loop
+        const { device, probedEnabled } = await getVaapiRenderDevice(targetCodec, args);
+        gpuEncoder.inputArgs = getVaapiInputArgs(device);
+        if (probedEnabled !== undefined) {
+          gpuEncoder.enabled = probedEnabled;
+          // eslint-disable-next-line no-continue
+          continue;
+        }
+      }
       // eslint-disable-next-line no-await-in-loop
       gpuEncoder.enabled = await hasEncoder({
         ffmpegPath: args.ffmpegPath,

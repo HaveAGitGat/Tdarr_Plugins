@@ -169,7 +169,7 @@ var getVaapiRenderDevice = function (targetCodec, args) { return __awaiter(void 
             case 0:
                 devices = getRenderDevices();
                 if (devices.length <= 1) {
-                    return [2 /*return*/, devices[0] || defaultVaapiDevice];
+                    return [2 /*return*/, { device: devices[0] || defaultVaapiDevice }];
                 }
                 _i = 0, devices_1 = devices;
                 _a.label = 1;
@@ -188,13 +188,13 @@ var getVaapiRenderDevice = function (targetCodec, args) { return __awaiter(void 
                 works = _a.sent();
                 if (works) {
                     args.jobLog("Using VAAPI render device ".concat(device));
-                    return [2 /*return*/, device];
+                    return [2 /*return*/, { device: device, probedEnabled: true }];
                 }
                 _a.label = 3;
             case 3:
                 _i++;
                 return [3 /*break*/, 1];
-            case 4: return [2 /*return*/, devices[0]];
+            case 4: return [2 /*return*/, { device: devices[0], probedEnabled: false }];
         }
     });
 }); };
@@ -270,7 +270,7 @@ var encoderFilter = function (encoder, targetCodec) {
     return false;
 };
 var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function (_b) {
-    var supportedGpuEncoders, vaapiInputArgs, _c, gpuEncoders, filteredGpuEncoders, idx, _i, filteredGpuEncoders_1, gpuEncoder, _d, enabledDevices, res;
+    var supportedGpuEncoders, initialVaapiDevice, vaapiInputArgs, gpuEncoders, filteredGpuEncoders, idx, selected, device, _i, filteredGpuEncoders_1, gpuEncoder, _c, device, probedEnabled, _d, enabledDevices, res;
     var targetCodec = _b.targetCodec, hardwareEncoding = _b.hardwareEncoding, hardwareType = _b.hardwareType, args = _b.args;
     return __generator(this, function (_e) {
         switch (_e.label) {
@@ -278,11 +278,9 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                 supportedGpuEncoders = ['hevc', 'h264', 'av1'];
                 if (!(args.workerType
                     && args.workerType.includes('gpu')
-                    && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec)))) return [3 /*break*/, 6];
-                _c = getVaapiInputArgs;
-                return [4 /*yield*/, getVaapiRenderDevice(targetCodec, args)];
-            case 1:
-                vaapiInputArgs = _c.apply(void 0, [_e.sent()]);
+                    && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec)))) return [3 /*break*/, 10];
+                initialVaapiDevice = getRenderDevices()[0] || defaultVaapiDevice;
+                vaapiInputArgs = getVaapiInputArgs(initialVaapiDevice);
                 gpuEncoders = [
                     {
                         encoder: 'hevc_nvenc',
@@ -421,19 +419,38 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                     },
                 ];
                 filteredGpuEncoders = gpuEncoders.filter(function (device) { return encoderFilter(device.encoder, targetCodec); });
-                if (hardwareEncoding && hardwareType !== 'auto') {
-                    idx = filteredGpuEncoders.findIndex(function (device) { return device.encoder.includes(hardwareType); });
-                    if (idx === -1) {
-                        throw new Error("Could not find encoder ".concat(targetCodec, " for hardware ").concat(hardwareType));
-                    }
-                    return [2 /*return*/, __assign(__assign({}, filteredGpuEncoders[idx]), { isGpu: true, enabledDevices: [] })];
+                if (!(hardwareEncoding && hardwareType !== 'auto')) return [3 /*break*/, 3];
+                idx = filteredGpuEncoders.findIndex(function (device) { return device.encoder.includes(hardwareType); });
+                if (idx === -1) {
+                    throw new Error("Could not find encoder ".concat(targetCodec, " for hardware ").concat(hardwareType));
                 }
+                selected = filteredGpuEncoders[idx];
+                if (!selected.encoder.includes('vaapi')) return [3 /*break*/, 2];
+                return [4 /*yield*/, getVaapiRenderDevice(targetCodec, args)];
+            case 1:
+                device = (_e.sent()).device;
+                selected.inputArgs = getVaapiInputArgs(device);
+                _e.label = 2;
+            case 2: return [2 /*return*/, __assign(__assign({}, selected), { isGpu: true, enabledDevices: [] })];
+            case 3:
                 args.jobLog(JSON.stringify({ filteredGpuEncoders: filteredGpuEncoders }));
                 _i = 0, filteredGpuEncoders_1 = filteredGpuEncoders;
-                _e.label = 2;
-            case 2:
-                if (!(_i < filteredGpuEncoders_1.length)) return [3 /*break*/, 5];
+                _e.label = 4;
+            case 4:
+                if (!(_i < filteredGpuEncoders_1.length)) return [3 /*break*/, 9];
                 gpuEncoder = filteredGpuEncoders_1[_i];
+                if (!gpuEncoder.encoder.includes('vaapi')) return [3 /*break*/, 6];
+                return [4 /*yield*/, getVaapiRenderDevice(targetCodec, args)];
+            case 5:
+                _c = _e.sent(), device = _c.device, probedEnabled = _c.probedEnabled;
+                gpuEncoder.inputArgs = getVaapiInputArgs(device);
+                if (probedEnabled !== undefined) {
+                    gpuEncoder.enabled = probedEnabled;
+                    // eslint-disable-next-line no-continue
+                    return [3 /*break*/, 8];
+                }
+                _e.label = 6;
+            case 6:
                 // eslint-disable-next-line no-await-in-loop
                 _d = gpuEncoder;
                 return [4 /*yield*/, (0, exports.hasEncoder)({
@@ -444,14 +461,14 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                         filter: gpuEncoder.filter,
                         args: args,
                     })];
-            case 3:
+            case 7:
                 // eslint-disable-next-line no-await-in-loop
                 _d.enabled = _e.sent();
-                _e.label = 4;
-            case 4:
+                _e.label = 8;
+            case 8:
                 _i++;
-                return [3 /*break*/, 2];
-            case 5:
+                return [3 /*break*/, 4];
+            case 9:
                 enabledDevices = filteredGpuEncoders.filter(function (device) { return device.enabled === true; });
                 args.jobLog(JSON.stringify({ enabledDevices: enabledDevices }));
                 if (enabledDevices.length > 0) {
@@ -470,8 +487,8 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                             enabledDevices: enabledDevices,
                         }];
                 }
-                return [3 /*break*/, 7];
-            case 6:
+                return [3 /*break*/, 11];
+            case 10:
                 if (!hardwareEncoding) {
                     args.jobLog('Hardware encoding is disabled in plugin input options');
                 }
@@ -481,8 +498,8 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                 if (!supportedGpuEncoders.includes(targetCodec)) {
                     args.jobLog("Target codec ".concat(targetCodec, " is not supported for GPU encoding"));
                 }
-                _e.label = 7;
-            case 7:
+                _e.label = 11;
+            case 11:
                 if (targetCodec === 'hevc') {
                     return [2 /*return*/, {
                             encoder: 'libx265',
