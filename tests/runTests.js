@@ -3,6 +3,7 @@
 const fs = require('fs');
 const chalk = require('chalk');
 const childProcess = require('child_process');
+const installPluginDeps = require('./helpers/installPluginDeps');
 
 const filenames = fs.readdirSync(`${process.cwd()}/Community`).reverse();
 
@@ -21,6 +22,7 @@ const run = () => {
     } else if (!text.includes('// tdarrSkipTest') && fs.existsSync(pluginTestpath)) {
       pluginsToRun.push({
         filename,
+        pluginPath,
         pluginTestpath,
       });
     } else if (text.includes('// tdarrSkipTest') && fs.existsSync(pluginTestpath)) {
@@ -33,12 +35,18 @@ const run = () => {
 
   let pluginsFinished = 0;
   for (let i = 0; i < pluginsToRun.length; i += 1) {
-    const { filename } = pluginsToRun[i];
-    const { pluginTestpath } = pluginsToRun[i];
+    const { filename, pluginPath, pluginTestpath } = pluginsToRun[i];
     console.log(chalk.white(`${filename} running test`));
 
+    const env = { ...process.env };
+    // eslint-disable-next-line import/no-dynamic-require
+    const { dependencies } = require(pluginPath);
+    if (dependencies?.length) {
+      env.NODE_PATH = installPluginDeps(filename, dependencies);
+    }
+
     const output = {};
-    childProcess.exec(`node "${pluginTestpath}"`, (err, stdout, stderr) => {
+    childProcess.exec(`node "${pluginTestpath}"`, { env }, (err, stdout, stderr) => {
       if (err) {
         output.err = err;
       }
