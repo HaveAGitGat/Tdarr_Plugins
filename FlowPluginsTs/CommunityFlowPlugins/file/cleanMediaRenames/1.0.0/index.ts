@@ -1,4 +1,5 @@
 import fileMoveOrCopy from '../../../../FlowHelpers/1.0.0/fileMoveOrCopy';
+import { fileExists } from '../../../../FlowHelpers/1.0.0/fileUtils';
 import {
   IpluginDetails,
   IpluginInputArgs,
@@ -32,7 +33,7 @@ const details = (): IpluginDetails => ({
       label: 'Filename Template',
       name: 'template',
       type: 'string',
-      defaultValue: '${title} (${year}) [${version}] (${notes}) '
+      defaultValue: '${title} (${year}) {${edition}} [${version}] (${notes}) '
         + '(${audioLanguages} ${sourceResolution} ${repack} ${hdr} ${videoCodec} ${audioCodec} - ${releaseGroup})',
       inputUI: {
         type: 'text',
@@ -52,7 +53,7 @@ const details = (): IpluginDetails => ({
       label: 'Primary Languages',
       name: 'primaryLanguages',
       type: 'string',
-      defaultValue: 'eng,swe',
+      defaultValue: 'eng',
       inputUI: {
         type: 'text',
       },
@@ -135,11 +136,12 @@ const details = (): IpluginDetails => ({
       label: 'Rescan After Rename',
       name: 'rescan',
       type: 'boolean',
-      defaultValue: 'true',
+      defaultValue: 'false',
       inputUI: {
         type: 'switch',
       },
-      tooltip: 'Tell Sonarr/Radarr to rescan the series or movie after renaming.',
+      tooltip: 'Tell Sonarr/Radarr to rescan the series or movie after renaming.'
+        + ' Off by default; you can also use Notify Radarr or Sonarr after this plugin.',
     },
     {
       label: 'Dry Run',
@@ -281,9 +283,10 @@ const splitName = (fileName: string): InameParts => {
   }
 
   // Release group: after the last " - " inside the bracket, as "-GROUP" at the very end, or as " -GROUP" stuck to
-  // the end of the title.
+  // the end of the title. Avoid splitting hyphenated audio tags like "DTS-X-GRP" into group "X-GRP".
+  const techForGroup = tech.replace(/\bDTS-(?:X|HD(?:-(?:MA|HRA))?)\b/gi, (m) => m.replace(/-/g, ' '));
   const inBracket = tech.match(/ - ([^()[\]]+)[)\]]/);
-  const trailing = tech.match(/-([A-Za-z0-9][\w.-]*)$/);
+  const trailing = techForGroup.match(/-([A-Za-z0-9][\w.-]*)$/);
   const stuck = title.match(/\s-([^\s()-][^()]*)$/);
   if (inBracket) {
     const candidate = inBracket[1].trim().replace(new RegExp(`^(?:(?:${TECH_WORDS})-)+`, 'i'), '');
@@ -306,12 +309,12 @@ const fillTemplate = (template: string, values: Record<string, string>): string 
     previous = out;
     out = out
       .replace(/\s+/g, ' ')
-      .replace(/([([])\s+/g, '$1')
-      .replace(/\s+([)\]])/g, '$1')
-      .replace(/\s*-\s*([)\]])/g, '$1')
-      .replace(/\(\s*\)|\[\s*\]/g, '');
+      .replace(/([([{])\s+/g, '$1')
+      .replace(/\s+([)\]}])/g, '$1')
+      .replace(/\s*-\s*([)\]}])/g, '$1')
+      .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, '');
   }
-  return out.trim();
+  return out.replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, ' ').trim();
 };
 
 const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
@@ -393,7 +396,6 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   let hdrTag = '';
   if (videoStream) {
     const transfer = String(videoStream.color_transfer || '').toLowerCase();
-    const primaries = String(videoStream.color_primaries || '').toLowerCase();
     const sideDataList: Stream[] = Array.isArray(videoStream.side_data_list) ? videoStream.side_data_list : [];
     const sideHas = (text: string): boolean => sideDataList
       .some((s) => String(s.side_data_type || '').toLowerCase().includes(text));
@@ -401,7 +403,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     const hasDV = sideHas('dovi') || sideHas('dolby') || /\bDV\b/.test(fileNameOld)
       || probeBlob.includes('dovi') || probeBlob.includes('dolby vision');
     const hasHDR10Plus = sideHas('hdr10+ dynamic metadata');
-    const hasHDR10 = transfer === 'smpte2084' || primaries === 'bt2020'
+    const hasHDR10 = transfer === 'smpte2084'
       || (!!fileObj.mediaInfo && JSON.stringify(fileObj.mediaInfo).includes('HDR10'));
     const hasHLG = transfer === 'arib-std-b67';
 
@@ -440,7 +442,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
       else if (codec === 'ac3') codecLabel = 'AC3';
       else if (codec === 'truehd') codecLabel = 'TrueHD';
       else if (codec === 'dts') {
-        if (isDtsX) codecLabel = 'DTS:X';
+        if (isDtsX) codecLabel = 'DTS-X';
         else if (profile.includes('dts-hd ma')) codecLabel = 'DTS-HD MA';
         else if (profile.includes('dts-hd hra')) codecLabel = 'DTS-HD HRA';
         else codecLabel = 'DTS';
@@ -454,7 +456,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
       else if (channels === 6) channelLabel = '5.1';
       else if (channels === 2) channelLabel = '2.0';
 
-      if (codecLabel === 'DTS:X') audioTag = channels >= 6 ? `DTS:X ${channelLabel}` : 'DTS:X';
+      if (codecLabel === 'DTS-X') audioTag = channels >= 6 ? `DTS-X ${channelLabel}` : 'DTS-X';
       else if (isLossless) audioTag = channels >= 6 ? `${codecLabel} ${channelLabel}` : codecLabel;
       else audioTag = `${codecLabel} ${channelLabel}`;
 
@@ -465,23 +467,43 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   const found = SOURCES.find(([re]) => re.test(tech));
   const sourceTag = found ? found[1] : '';
 
+  // Split year first so edition words inside the main title (e.g. "Uncut Gems") are never stripped.
+  let year = '';
+  let afterYear = '';
+  const parenYear = name.match(/\((\d{4}(?:-\d{4})?)\)/);
+  const bareYearRe = /\s((?:19|20)\d{2})(?=\s|$)/g;
+  let bareYear: RegExpExecArray | null = null;
+  let nextYear = bareYearRe.exec(name);
+  while (nextYear) {
+    bareYear = nextYear;
+    nextYear = bareYearRe.exec(name);
+  }
+  const yearMatch = parenYear || bareYear;
+  if (yearMatch && yearMatch.index !== undefined) {
+    [, year] = yearMatch;
+    const beforeYear = name.slice(0, yearMatch.index).trim();
+    afterYear = name.slice(yearMatch.index + yearMatch[0].length).trim();
+    name = beforeYear;
+  }
+
+  const templateUsesEdition = opts.template.includes('${edition}');
   let editionTag = '';
-  const editionMatch = name.match(EDITION) || tech.match(EDITION);
-  if (editionMatch) {
-    editionTag = editionMatch[0].replace(/\s+/g, ' ').trim();
-    name = name.replace(EDITION, '').trim();
+  const postYearEdition = afterYear.match(EDITION);
+  if (postYearEdition) {
+    editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
+    if (templateUsesEdition) {
+      const escEdition = postYearEdition[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      afterYear = afterYear.replace(new RegExp(`[({\\[]?\\s*${escEdition}\\s*[)}\\]]?`, 'i'), '').trim();
+    }
+  } else {
+    const techEdition = tech.match(EDITION);
+    if (techEdition) editionTag = techEdition[0].replace(/\s+/g, ' ').trim();
   }
   if (!editionTag && videoStream) {
     const embeddedEdition = String((videoStream.tags && videoStream.tags.title) || '').match(EDITION);
     if (embeddedEdition) editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
   }
-
-  let year = '';
-  const yearMatch = name.match(/\((\d{4}(?:-\d{4})?)\)/) || name.match(/\s((?:19|20)\d{2})$/);
-  if (yearMatch) {
-    [, year] = yearMatch;
-    name = name.replace(yearMatch[0], '').trim();
-  }
+  if (afterYear) name = `${name} ${afterYear}`.trim();
 
   // Whatever is left in the last parentheses of the title, like "(Part 2)", goes to ${notes}.
   const audioOrSubsNote = /\(\s*(?:Multi[-\s]?Subs?|MSubs?|Multiple Subtitles?|(?:Dual|Multi)[-\s]?Audio)\s*\)/gi;
@@ -651,6 +673,9 @@ const rescan = async (args: IpluginInputArgs, sonarr: Iarr, radarr: Iarr, filePa
       return;
     }
   }
+  if (targets.length > 0) {
+    args.jobLog(`No matching series or movie found in Sonarr/Radarr for ${filePath} (check path mappings).\n`);
+  }
 };
 
 const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
@@ -684,6 +709,11 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
 
   if (args.inputs.dryRun === true) {
     args.jobLog(`Dry run, would rename to: ${newBase}\n`);
+    return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
+  }
+
+  if (newPath.toLowerCase() !== filePath.toLowerCase() && await fileExists(newPath)) {
+    args.jobLog(`Target file already exists, skipping rename to avoid overwriting: ${newPath}\n`);
     return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
   }
 

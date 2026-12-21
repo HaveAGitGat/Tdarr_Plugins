@@ -2,16 +2,21 @@
 import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
 
 const mockFileMoveOrCopy = jest.fn();
+const mockFileExists = jest.fn();
 
 jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/fileMoveOrCopy', () => ({
   __esModule: true,
   default: mockFileMoveOrCopy,
 }));
 
+jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/fileUtils', () => ({
+  fileExists: (...args: unknown[]) => mockFileExists(...args),
+}));
+
 import { buildCleanName, plugin } from
   '../../../../../../FlowPluginsTs/CommunityFlowPlugins/file/cleanMediaRenames/1.0.0/index';
 
-const template = '${title} (${year}) [${version}] (${notes}) '
+const template = '${title} (${year}) {${edition}} [${version}] (${notes}) '
   + '(${audioLanguages} ${sourceResolution} ${repack} ${hdr} ${videoCodec} ${audioCodec} - ${releaseGroup})';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,6 +168,35 @@ describe('cleanMediaRenames buildCleanName', () => {
       .toBe('Movie (2020) (Bluray-1080p HEVC - Group).mkv');
   });
 
+  it('should keep edition words in real titles and preserve editions in templates', () => {
+    const streams = [video(), audio('eac3', 6, 'eng')];
+    expect(clean('Uncut Gems (2019) (Bluray-1080p H.264 DDP 5.1 - GRP).mkv', streams))
+      .toBe('Uncut Gems (2019) (Bluray-1080p H.264 DDP 5.1 - GRP).mkv');
+    expect(clean('Paper.Moons.2023.Directors.Cut.1080p.BluRay.x264-GRPC.mkv', streams))
+      .toBe('Paper Moons (2023) {Directors Cut} (Bluray-1080p H.264 DDP 5.1 - GRPC).mkv');
+    expect(clean('Paper Moons (2023) {Directors Cut} (Bluray-1080p H.264 DDP 5.1 - GRPC).mkv', streams))
+      .toBe('Paper Moons (2023) {Directors Cut} (Bluray-1080p H.264 DDP 5.1 - GRPC).mkv');
+    expect(clean('Paper.Moons.2023.Directors.Cut.1080p.BluRay.x264-GRPC.mkv', streams, {
+      template: '${title} (${year}) (${sourceResolution} - ${releaseGroup})',
+    })).toBe('Paper Moons Directors Cut (2023) (Bluray-1080p - GRPC).mkv');
+  });
+
+  it('should write DTS-X without a colon and strip illegal filename characters', () => {
+    expect(clean(
+      'Movie.2022.2160p.BluRay.HEVC.DTS-X-GRP.mkv',
+      [video('hevc'), audio('dts', 8, 'eng', 'DTS-HD MA + DTS:X')],
+      {},
+      '4KUHD',
+    )).toBe('Movie (2022) (Bluray-2160p HEVC DTS-X 7.1 - GRP).mkv');
+  });
+
+  it('should not label BT.2020 SDR video as HDR10', () => {
+    expect(clean(
+      'Movie.2022.1080p.BluRay.HEVC-GRP.mkv',
+      [video('hevc', { color_primaries: 'bt2020', color_transfer: 'bt709' }), audio('aac', 2, 'eng')],
+    )).toBe('Movie (2022) (Bluray-1080p HEVC - GRP).mkv');
+  });
+
   it('should take the codec from the Sonarr/Radarr release name when the filename has none', () => {
     expect(clean(
       'Movie (2020) (Bluray-1080p - Group).mkv',
@@ -188,6 +222,7 @@ describe('cleanMediaRenames plugin', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFileMoveOrCopy.mockResolvedValue(true);
+    mockFileExists.mockResolvedValue(false);
   });
 
   it('should rename the file and return the new path', async () => {
@@ -226,7 +261,17 @@ describe('cleanMediaRenames plugin', () => {
     expect(args.deps.axios).not.toHaveBeenCalled();
   });
 
-  it('should rescan Sonarr after renaming', async () => {
+  it('should skip renaming if the destination file already exists', async () => {
+    mockFileExists.mockResolvedValue(true);
+    const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv');
+    const result = await plugin(args);
+
+    expect(mockFileMoveOrCopy).not.toHaveBeenCalled();
+    expect(result.outputFileObj._id).toBe(args.inputFileObj._id);
+    expect(args.jobLog).toHaveBeenCalledWith(expect.stringContaining('Target file already exists'));
+  });
+
+  it('should rescan Sonarr after renaming when enabled and log when nothing matches', async () => {
     const axios = jest.fn()
       .mockResolvedValueOnce({ data: null })
       .mockResolvedValueOnce({ data: [{ id: 7, title: 'Show Name', path: '/media' }] })
@@ -234,6 +279,7 @@ describe('cleanMediaRenames plugin', () => {
     const args = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', {
       sonarrUrl: 'http://sonarr:8989/',
       sonarrApiKey: 'key',
+      rescan: true,
     });
     args.deps.axios = axios;
     await plugin(args);
@@ -243,5 +289,18 @@ describe('cleanMediaRenames plugin', () => {
       url: 'http://sonarr:8989/api/v3/command',
       data: { name: 'RescanSeries', seriesId: 7 },
     }));
+
+    const unmatchedAxios = jest.fn()
+      .mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ data: [{ id: 7, title: 'Show Name', path: '/different-root' }] });
+    const unmatchedArgs = makeArgs('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', {
+      sonarrUrl: 'http://sonarr:8989/',
+      sonarrApiKey: 'key',
+      rescan: true,
+    });
+    unmatchedArgs.deps.axios = unmatchedAxios;
+    await plugin(unmatchedArgs);
+
+    expect(unmatchedArgs.jobLog).toHaveBeenCalledWith(expect.stringContaining('No matching series or movie found'));
   });
 });
