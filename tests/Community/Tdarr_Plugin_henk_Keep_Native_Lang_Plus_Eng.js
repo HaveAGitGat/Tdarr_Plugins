@@ -3,19 +3,29 @@ const _ = require('lodash');
 const axios = require('axios').default;
 const run = require('../helpers/run');
 
-// Each test points radarr_url at its own fake host, so requests are answered
-// from this table without touching the network.
-const radarrResponses = {
-  'http://radarr-jpn:7878': { movie: { imdbId: 'tt0000001', originalLanguage: { name: 'Japanese' } } },
-  'http://radarr-nor:7878': { movie: { imdbId: 'tt0000002', originalLanguage: { name: 'Norwegian' } } },
+// Each test points radarr_url/sonarr_url at its own fake host, so requests are
+// answered from this table without touching the network.
+const responses = {
+  'http://radarr-jpn:7878/': { movie: { imdbId: 'tt0000001', originalLanguage: { name: 'Japanese' } } },
+  'http://radarr-nor:7878/': { movie: { imdbId: 'tt0000002', originalLanguage: { name: 'Norwegian' } } },
+  // Sonarr v4 returns the original language
+  'http://sonarr-v4:8989/': { series: { imdbId: 'tt0000010', originalLanguage: { name: 'Japanese' } } },
+  // Sonarr v3 does not
+  'http://sonarr-v3:8989/': { series: { imdbId: 'tt0000011' } },
+  // TMDB disagrees with Sonarr v4 about tt0000010
+  'https://api.themoviedb.org/3/find/tt0000010?': { movie_results: [], tv_results: [{ original_language: 'en' }] },
+  'https://api.themoviedb.org/3/find/tt0000011?': { movie_results: [], tv_results: [{ original_language: 'ja' }] },
 };
 
 axios.get = (url) => {
-  const host = Object.keys(radarrResponses).find((h) => url.startsWith(`${h}/`));
-  if (!host) {
+  const prefix = Object.keys(responses).find((p) => url.startsWith(p));
+  if (!prefix) {
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   }
-  return Promise.resolve({ data: radarrResponses[host] });
+  if (url.includes('api_key=&')) {
+    return Promise.reject(new Error('Request failed with status code 401'));
+  }
+  return Promise.resolve({ data: responses[prefix] });
 };
 
 // sampleH264_2 audio streams: a:0 eng, a:1 eng, a:2 eng, a:3 fre, a:4 eng
@@ -31,6 +41,19 @@ const radarrInputs = (host) => ({
   radarr_api_key: 'key',
   radarr_url: host,
 });
+
+const sonarrInputs = (host, extra) => ({
+  priority: 'sonarr',
+  sonarr_api_key: 'key',
+  sonarr_url: host,
+  ...extra,
+});
+
+// a:4 becomes Japanese, so the series' native track is in the file
+const withJapaneseTrack = (streams) => {
+  // eslint-disable-next-line no-param-reassign
+  streams[5].tags.language = 'jpn';
+};
 
 const preset = (maps) => `, -map 0 ${maps} -c copy -max_muxing_queue_size 9999`;
 
@@ -164,6 +187,60 @@ const tests = [
       FFmpegMode: true,
       reQueueAfter: false,
       infoLog: `${japaneseLog}Keeping languages: Japanese, English, undefined\n☒Cancelling plugin otherwise all audio tracks would be removed. \n`,
+    },
+  },
+  {
+    // Sonarr v4 without a TMDB key uses Sonarr's original language
+    input: {
+      file: sampleWith(withJapaneseTrack),
+      librarySettings: {},
+      inputs: sonarrInputs('sonarr-v4:8989'),
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000010) from Sonarr \nOriginal language: ja, Using code: jpn\nKeeping languages: Japanese, English, undefined\n☑Removing tracks with languages: French. \n\n',
+    },
+  },
+  {
+    // Sonarr v4 wins over TMDB when they disagree, so the Japanese track is kept
+    input: {
+      file: sampleWith(withJapaneseTrack),
+      librarySettings: {},
+      inputs: sonarrInputs('sonarr-v4:8989', { api_key: 'tmdb' }),
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000010) from Sonarr \nOriginal language: ja, Using code: jpn\nKeeping languages: Japanese, English, undefined\n☑Removing tracks with languages: French. \n\n',
+    },
+  },
+  {
+    // Sonarr v3 has no original language, so TMDB is used
+    input: {
+      file: sampleWith(withJapaneseTrack),
+      librarySettings: {},
+      inputs: sonarrInputs('sonarr-v3:8989', { api_key: 'tmdb' }),
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000011) from Sonarr \nOriginal language: ja, Using code: jpn\nKeeping languages: Japanese, English, undefined\n☑Removing tracks with languages: French. \n\n',
     },
   },
   {

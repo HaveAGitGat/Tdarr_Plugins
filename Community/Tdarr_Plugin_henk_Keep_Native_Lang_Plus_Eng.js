@@ -11,7 +11,7 @@ const details = () => ({
     'Native' languages are the ones that are listed on imdb. It does an API call to 
     Radarr, Sonarr to check if the movie/series exists and grabs the IMDB id. As a last resort it 
     falls back to the IMDB id in the filename.`,
-  Version: '1.3',
+  Version: '1.4',
   Tags: 'pre-processing,configurable',
   Inputs: [
     {
