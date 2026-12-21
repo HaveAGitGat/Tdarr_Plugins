@@ -1,11 +1,56 @@
 "use strict";
+var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
+    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
+    return new (P || (P = Promise))(function (resolve, reject) {
+        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
+        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
+        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
+        step((generator = generator.apply(thisArg, _arguments || [])).next());
+    });
+};
+var __generator = (this && this.__generator) || function (thisArg, body) {
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    function verb(n) { return function (v) { return step([n, v]); }; }
+    function step(op) {
+        if (f) throw new TypeError("Generator is already executing.");
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
+            if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
+            if (y = 0, t) op = [op[0] & 2, t.value];
+            switch (op[0]) {
+                case 0: case 1: t = op; break;
+                case 4: _.label++; return { value: op[1], done: false };
+                case 5: _.label++; y = op[1]; op = [0]; continue;
+                case 7: op = _.ops.pop(); _.trys.pop(); continue;
+                default:
+                    if (!(t = _.trys, t = t.length > 0 && t[t.length - 1]) && (op[0] === 6 || op[0] === 2)) { _ = 0; continue; }
+                    if (op[0] === 3 && (!t || (op[1] > t[0] && op[1] < t[3]))) { _.label = op[1]; break; }
+                    if (op[0] === 6 && _.label < t[1]) { _.label = t[1]; t = op; break; }
+                    if (t && _.label < t[2]) { _.label = t[2]; _.ops.push(op); break; }
+                    if (t[2]) _.ops.pop();
+                    _.trys.pop(); continue;
+            }
+            op = body.call(thisArg, _);
+        } catch (e) { op = [6, e]; y = 0; } finally { f = t = 0; }
+        if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
+    }
+};
+var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.plugin = exports.layoutLabel = exports.fillTemplate = exports.details = exports.buildVideoTitleValues = exports.buildAudioTitle = void 0;
-/* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
+var cliUtils_1 = require("../../../../FlowHelpers/1.0.0/cliUtils");
 /* eslint-disable no-template-curly-in-string */
 var details = function () { return ({
     name: 'Set Video & Audio Track Titles',
-    description: "\n  Sets the video track title from the filename and the video bitrate, for example\n  \"S01E02 - Episode Title | GROUP - 5.5Mbps - WEB\", and audio track titles to their bitrate, for example \"448kbps\".\n  Only changes MKV files, in place with mkvpropedit, and only the titles that are not already correct.\n  Use it at the end of a flow, after the file has its final streams and name.\n  ",
+    description: "\n  Sets MKV video and audio track titles from templates using stream metadata and the filename, for example\n  \"S01E02 - Episode Title | GROUP - 5.5Mbps - WEB\" for video and \"English 448kbps - 5.1\" for audio.\n  Only changes MKV files, in place with mkvpropedit, and only updates titles that differ.\n  Optionally refreshes MKV track statistics tags first so bitrates are accurate right after a transcode.\n  Use it at the end of a flow, after the file has its final streams and name.\n  ",
     style: {
         borderColor: 'orange',
     },
@@ -16,6 +61,16 @@ var details = function () { return ({
     sidebarPosition: -1,
     icon: '',
     inputs: [
+        {
+            label: 'Refresh Track Statistics First',
+            name: 'refreshTrackStats',
+            type: 'boolean',
+            defaultValue: 'true',
+            inputUI: {
+                type: 'switch',
+            },
+            tooltip: "Run mkvpropedit --add-track-statistics-tags and rescan the file before building titles,\n      so bitrates reflect the current streams after an FFmpeg transcode. Turn off if Run MKVPropEdit already ran.",
+        },
         {
             label: 'Set Video Title',
             name: 'setVideoTitle',
@@ -38,7 +93,7 @@ var details = function () { return ({
                     sets: [{ logic: 'AND', inputs: [{ name: 'setVideoTitle', value: 'true', condition: '===' }] }],
                 },
             },
-            tooltip: "Title for the video track. Empty tokens are removed together with the separator next to them.\n      \\nTokens:\\n\n      ${title} - \"SxxExx - Episode Title\" for episodes, the title without the year for movies\n      ${seriesTitle} ${episodeCode} ${episodeTitle} - the parts of ${title}\n      ${releaseGroup} - release group from the filename\n      ${bitrate} - video bitrate, e.g. 5.5Mbps or 640kbps\n      ${source} - source from the filename, see Source Names",
+            tooltip: "Title for the video track. Empty tokens are removed together with the separator next to them.\n      \\nTokens:\\n\n      ${title} - \"SxxExx - Episode Title\" for episodes, the title without the year for movies\n      ${seriesTitle} ${episodeCode} ${episodeTitle} - the parts of ${title}\n      ${releaseGroup} - release group from the filename\n      ${bitrate} - video bitrate, e.g. 5.5Mbps or 640kbps\n      ${resolution} - video resolution from stream metadata, e.g. 2160p, 1080p, 720p\n      ${codec} - video codec from stream metadata, e.g. HEVC, H.264, AV1\n      ${source} - source from the filename, see Source Names",
         },
         {
             label: 'Source Names',
@@ -92,12 +147,12 @@ var details = function () { return ({
             label: 'Add Channel Layout',
             name: 'channelLayout',
             type: 'string',
-            defaultValue: 'atmos',
+            defaultValue: 'all',
             inputUI: {
                 type: 'dropdown',
                 options: [
-                    'atmos',
                     'all',
+                    'atmos',
                     'off',
                 ],
                 displayConditions: {
@@ -105,7 +160,7 @@ var details = function () { return ({
                     sets: [{ logic: 'AND', inputs: [{ name: 'setAudioTitles', value: 'true', condition: '===' }] }],
                 },
             },
-            tooltip: "Which audio tracks the ${layout} token is filled in for, for example \"768kbps - 5.1\". The layout comes\n      from ffprobe's channel_layout, so height channels are kept (5.1.2), and from the channel count when that is\n      missing. ${channels} is always filled in.\n      \\natmos - only Atmos tracks\n      \\nall - every audio track\n      \\noff - never",
+            tooltip: "Which audio tracks the ${layout} token is filled in for, for example \"768kbps - 5.1\". The layout comes\n      from ffprobe's channel_layout, so height channels are kept (5.1.2), and from the channel count when that is\n      missing. ${channels} is always filled in.\n      \\nall - every audio track\n      \\natmos - only Atmos tracks\n      \\noff - never",
         },
     ],
     outputs: [
@@ -118,8 +173,15 @@ var details = function () { return ({
 exports.details = details;
 var roundTo16 = function (bps) { return Math.round(bps / 1000 / 16) * 16; };
 var streamBitrate = function (stream) {
-    var tags = stream.tags || {};
-    return parseInt(tags['BPS-eng'] || tags.BPS || 0, 10) || parseInt(stream.bit_rate || 0, 10) || 0;
+    var tags = (stream.tags || {});
+    var bpsTags = Object.keys(tags)
+        .filter(function (key) { return /^bps(-|$)/i.test(key); })
+        .map(function (key) { return tags[key]; });
+    var candidates = __spreadArray(__spreadArray([tags.BPS, tags['BPS-eng']], bpsTags, true), [stream.bit_rate], false);
+    var found = candidates
+        .map(function (v) { return parseInt(String(v || 0), 10); })
+        .find(function (v) { return Number.isFinite(v) && v > 0; });
+    return found || 0;
 };
 var formatVideoBitrate = function (bps, capitalKbps) {
     var kbps = bps / 1000;
@@ -128,6 +190,47 @@ var formatVideoBitrate = function (bps, capitalKbps) {
     if (kbps < 700)
         return "".concat(roundTo16(bps)).concat(capitalKbps ? 'Kbps' : 'kbps');
     return "".concat(Math.round((kbps / 1000) * 2) / 2, "Mbps");
+};
+var VIDEO_CODEC_NAMES = {
+    hevc: 'HEVC',
+    h264: 'H.264',
+    av1: 'AV1',
+    vp9: 'VP9',
+    mpeg2video: 'MPEG-2',
+    vc1: 'VC-1',
+};
+var videoCodecLabel = function (stream) {
+    var codec = String((stream && stream.codec_name) || '').toLowerCase();
+    if (!codec)
+        return '';
+    return VIDEO_CODEC_NAMES[codec] || codec.toUpperCase();
+};
+var videoResolutionLabel = function (stream, fileRes) {
+    var resMap = {
+        '4KUHD': '2160p', DCI4K: '2160p', '8KUHD': '4320p',
+    };
+    if (fileRes) {
+        if (resMap[fileRes])
+            return resMap[fileRes];
+        if (/^\d{3,4}p$/i.test(fileRes))
+            return fileRes.toLowerCase();
+    }
+    var height = Number((stream && stream.height) || 0);
+    if (height >= 4320)
+        return '4320p';
+    if (height >= 2160)
+        return '2160p';
+    if (height >= 1440)
+        return '1440p';
+    if (height >= 1080)
+        return '1080p';
+    if (height >= 720)
+        return '720p';
+    if (height >= 576)
+        return '576p';
+    if (height > 0)
+        return '480p';
+    return '';
 };
 var EMPTY = '@@EMPTY@@';
 var fillTemplate = function (template, values) {
@@ -248,6 +351,8 @@ var buildVideoTitleValues = function (fileName, videoBps, options) {
         episodeTitle: episodeTitle,
         releaseGroup: releaseGroup,
         bitrate: formatVideoBitrate(videoBps, options.capitalKbps === true),
+        resolution: String(options.resolution || ''),
+        codec: String(options.codec || ''),
         source: findSource(tech, String(options.sourceNames || 'short')),
     };
 };
@@ -307,7 +412,7 @@ var languageName = function (code) {
     }
 };
 var audioTitleValues = function (stream, layoutMode, capitalKbps) {
-    if (layoutMode === void 0) { layoutMode = 'atmos'; }
+    if (layoutMode === void 0) { layoutMode = 'all'; }
     if (capitalKbps === void 0) { capitalKbps = false; }
     var br = streamBitrate(stream);
     var isAtmos = /atmos/i.test("".concat(stream.profile || '', " ").concat((stream.tags && stream.tags.title) || ''));
@@ -325,68 +430,117 @@ var audioTitleValues = function (stream, layoutMode, capitalKbps) {
 };
 var buildAudioTitle = function (stream, template, layoutMode, capitalKbps) {
     if (template === void 0) { template = '${language} ${bitrate} - ${layout}'; }
-    if (layoutMode === void 0) { layoutMode = 'atmos'; }
+    if (layoutMode === void 0) { layoutMode = 'all'; }
     if (capitalKbps === void 0) { capitalKbps = false; }
     return fillTemplate(template, audioTitleValues(stream, layoutMode, capitalKbps));
 };
 exports.buildAudioTitle = buildAudioTitle;
-var plugin = function (args) {
-    var lib = require('../../../../../methods/lib')();
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
-    args.inputs = lib.loadDefaultValues(args.inputs, details);
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    var spawnSync = require('child_process').spawnSync;
-    var done = { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
-    var filePath = args.inputFileObj._id;
-    if (!/\.mkv$/i.test(filePath)) {
-        args.jobLog('Not an MKV file, skipping.\n');
-        return done;
-    }
-    var rawStreams = (args.inputFileObj.ffProbeData && args.inputFileObj.ffProbeData.streams) || [];
-    var streams = Array.isArray(rawStreams) ? rawStreams : Object.values(rawStreams);
-    var videoStream = streams.find(function (s) { return s.codec_type === 'video'
-        && !['mjpeg', 'png'].includes(String(s.codec_name || '').toLowerCase()); });
-    var audioStreams = streams.filter(function (s) { return s.codec_type === 'audio'; });
-    var mkvArgs = [filePath];
-    var capitalKbps = args.inputs.capitalKbps === true;
-    var template = String(args.inputs.videoTemplate).trim();
-    if (args.inputs.setVideoTitle === true && template && videoStream) {
-        var nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
-        var fileBitRate = parseInt(String(args.inputFileObj.bit_rate || 0), 10);
-        var videoBps = streamBitrate(videoStream) || fileBitRate;
-        var values = buildVideoTitleValues(nameSource, videoBps, {
-            capitalKbps: capitalKbps,
-            sourceNames: args.inputs.sourceNames,
-        });
-        var newTitle = fillTemplate(template, values);
-        var currentTitle = String((videoStream.tags && videoStream.tags.title) || '');
-        var cqpMatch = currentTitle.match(/- CQP \d+$/);
-        if (cqpMatch && !newTitle.includes('CQP'))
-            newTitle = "".concat(newTitle, " ").concat(cqpMatch[0]);
-        if (newTitle && newTitle !== currentTitle) {
-            args.jobLog("Setting video title: \"".concat(newTitle, "\"\n"));
-            mkvArgs.push('--edit', 'track:v1', '--set', "name=".concat(newTitle));
+var runMkvPropEdit = function (args, spawnArgs) { return __awaiter(void 0, void 0, void 0, function () {
+    var cli, res;
+    return __generator(this, function (_a) {
+        switch (_a.label) {
+            case 0:
+                cli = new cliUtils_1.CLI({
+                    cli: args.mkvpropeditPath,
+                    spawnArgs: spawnArgs,
+                    spawnOpts: {},
+                    jobLog: args.jobLog,
+                    outputFilePath: '',
+                    inputFileObj: args.inputFileObj,
+                    logFullCliOutput: args.logFullCliOutput,
+                    updateWorker: args.updateWorker,
+                    args: args,
+                });
+                return [4 /*yield*/, cli.runCli()];
+            case 1:
+                res = _a.sent();
+                if (res.cliExitCode === 1 && !cli.cancelled) {
+                    args.jobLog('MKVPropEdit completed with warnings\n');
+                }
+                else if (res.cliExitCode !== 0) {
+                    args.jobLog('mkvpropedit failed\n');
+                    throw new Error('mkvpropedit failed');
+                }
+                return [2 /*return*/];
         }
-    }
-    var audioTemplate = String(args.inputs.audioTemplate).trim();
-    if (args.inputs.setAudioTitles === true && audioTemplate) {
-        audioStreams.forEach(function (stream, i) {
-            var newTitle = buildAudioTitle(stream, audioTemplate, String(args.inputs.channelLayout), capitalKbps);
-            if (!newTitle || newTitle === String((stream.tags && stream.tags.title) || ''))
-                return;
-            args.jobLog("Setting audio track ".concat(i + 1, " title: \"").concat(newTitle, "\"\n"));
-            mkvArgs.push('--edit', "track:a".concat(i + 1), '--set', "name=".concat(newTitle));
-        });
-    }
-    if (mkvArgs.length === 1) {
-        args.jobLog('Track titles already correct.\n');
-        return done;
-    }
-    var res = spawnSync(args.mkvpropeditPath, mkvArgs, { encoding: 'utf8', timeout: 60000 });
-    if (res.status !== 0 && res.status !== 1) {
-        args.jobLog("mkvpropedit failed: ".concat(res.stderr || res.stdout || res.error, "\n"));
-        throw new Error('mkvpropedit failed');
-    }
-    return done;
-};
+    });
+}); };
+var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
+    var lib, filePath, fileObj, rawStreams, streams, videoStreams, videoIndex, videoStream, audioStreams, mkvArgs, capitalKbps, template, nameSource, fileBitRate, videoBps, values, newTitle, currentTitle, trackNum, audioTemplate;
+    return __generator(this, function (_a) {
+        switch (_a.label) {
+            case 0:
+                lib = require('../../../../../methods/lib')();
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
+                args.inputs = lib.loadDefaultValues(args.inputs, details);
+                filePath = args.inputFileObj._id;
+                if (!/\.mkv$/i.test(filePath)) {
+                    args.jobLog('Not an MKV file, skipping.\n');
+                    return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables }];
+                }
+                fileObj = args.inputFileObj;
+                if (!(args.inputs.refreshTrackStats === true)) return [3 /*break*/, 3];
+                args.jobLog('Refreshing MKV track statistics tags before building titles.\n');
+                return [4 /*yield*/, runMkvPropEdit(args, ['--add-track-statistics-tags', filePath])];
+            case 1:
+                _a.sent();
+                if (!(typeof args.scanIndividualFile === 'function')) return [3 /*break*/, 3];
+                return [4 /*yield*/, args.scanIndividualFile({
+                        _id: filePath,
+                        file: fileObj.file,
+                        DB: fileObj.DB,
+                        footprintId: fileObj.footprintId,
+                    }, { exifToolScan: false, mediaInfoScan: false, closedCaptionScan: false })];
+            case 2:
+                fileObj = _a.sent();
+                _a.label = 3;
+            case 3:
+                rawStreams = (fileObj.ffProbeData && fileObj.ffProbeData.streams) || [];
+                streams = Array.isArray(rawStreams) ? rawStreams : Object.values(rawStreams);
+                videoStreams = streams.filter(function (s) { return s.codec_type === 'video'; });
+                videoIndex = videoStreams.findIndex(function (s) { return !['mjpeg', 'png'].includes(String(s.codec_name || '').toLowerCase()); });
+                videoStream = videoIndex >= 0 ? videoStreams[videoIndex] : undefined;
+                audioStreams = streams.filter(function (s) { return s.codec_type === 'audio'; });
+                mkvArgs = [filePath];
+                capitalKbps = args.inputs.capitalKbps === true;
+                template = String(args.inputs.videoTemplate).trim();
+                if (args.inputs.setVideoTitle === true && template && videoStream) {
+                    nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
+                    fileBitRate = parseInt(String(fileObj.bit_rate || 0), 10);
+                    videoBps = streamBitrate(videoStream) || fileBitRate;
+                    values = buildVideoTitleValues(nameSource, videoBps, {
+                        capitalKbps: capitalKbps,
+                        sourceNames: args.inputs.sourceNames,
+                        resolution: videoResolutionLabel(videoStream, fileObj.video_resolution),
+                        codec: videoCodecLabel(videoStream),
+                    });
+                    newTitle = fillTemplate(template, values);
+                    currentTitle = String((videoStream.tags && videoStream.tags.title) || '');
+                    if (newTitle && newTitle !== currentTitle) {
+                        trackNum = videoIndex + 1;
+                        args.jobLog("Setting video track ".concat(trackNum, " title: \"").concat(newTitle, "\"\n"));
+                        mkvArgs.push('--edit', "track:v".concat(trackNum), '--set', "name=".concat(newTitle));
+                    }
+                }
+                audioTemplate = String(args.inputs.audioTemplate).trim();
+                if (args.inputs.setAudioTitles === true && audioTemplate) {
+                    audioStreams.forEach(function (stream, i) {
+                        var newTitle = buildAudioTitle(stream, audioTemplate, String(args.inputs.channelLayout), capitalKbps);
+                        if (!newTitle || newTitle === String((stream.tags && stream.tags.title) || ''))
+                            return;
+                        args.jobLog("Setting audio track ".concat(i + 1, " title: \"").concat(newTitle, "\"\n"));
+                        mkvArgs.push('--edit', "track:a".concat(i + 1), '--set', "name=".concat(newTitle));
+                    });
+                }
+                if (mkvArgs.length === 1) {
+                    args.jobLog('Track titles already correct.\n');
+                    return [2 /*return*/, { outputFileObj: fileObj, outputNumber: 1, variables: args.variables }];
+                }
+                return [4 /*yield*/, runMkvPropEdit(args, mkvArgs)];
+            case 4:
+                _a.sent();
+                return [2 /*return*/, { outputFileObj: fileObj, outputNumber: 1, variables: args.variables }];
+        }
+    });
+}); };
 exports.plugin = plugin;

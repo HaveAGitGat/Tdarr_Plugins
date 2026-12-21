@@ -1,17 +1,18 @@
+import { CLI } from '../../../../FlowHelpers/1.0.0/cliUtils';
 import {
   IpluginDetails,
   IpluginInputArgs,
   IpluginOutputArgs,
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
 
-/* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 /* eslint-disable no-template-curly-in-string */
 const details = (): IpluginDetails => ({
   name: 'Set Video & Audio Track Titles',
   description: `
-  Sets the video track title from the filename and the video bitrate, for example
-  "S01E02 - Episode Title | GROUP - 5.5Mbps - WEB", and audio track titles to their bitrate, for example "448kbps".
-  Only changes MKV files, in place with mkvpropedit, and only the titles that are not already correct.
+  Sets MKV video and audio track titles from templates using stream metadata and the filename, for example
+  "S01E02 - Episode Title | GROUP - 5.5Mbps - WEB" for video and "English 448kbps - 5.1" for audio.
+  Only changes MKV files, in place with mkvpropedit, and only updates titles that differ.
+  Optionally refreshes MKV track statistics tags first so bitrates are accurate right after a transcode.
   Use it at the end of a flow, after the file has its final streams and name.
   `,
   style: {
@@ -24,6 +25,17 @@ const details = (): IpluginDetails => ({
   sidebarPosition: -1,
   icon: '',
   inputs: [
+    {
+      label: 'Refresh Track Statistics First',
+      name: 'refreshTrackStats',
+      type: 'boolean',
+      defaultValue: 'true',
+      inputUI: {
+        type: 'switch',
+      },
+      tooltip: `Run mkvpropedit --add-track-statistics-tags and rescan the file before building titles,
+      so bitrates reflect the current streams after an FFmpeg transcode. Turn off if Run MKVPropEdit already ran.`,
+    },
     {
       label: 'Set Video Title',
       name: 'setVideoTitle',
@@ -52,6 +64,8 @@ const details = (): IpluginDetails => ({
       \${seriesTitle} \${episodeCode} \${episodeTitle} - the parts of \${title}
       \${releaseGroup} - release group from the filename
       \${bitrate} - video bitrate, e.g. 5.5Mbps or 640kbps
+      \${resolution} - video resolution from stream metadata, e.g. 2160p, 1080p, 720p
+      \${codec} - video codec from stream metadata, e.g. HEVC, H.264, AV1
       \${source} - source from the filename, see Source Names`,
     },
     {
@@ -117,12 +131,12 @@ const details = (): IpluginDetails => ({
       label: 'Add Channel Layout',
       name: 'channelLayout',
       type: 'string',
-      defaultValue: 'atmos',
+      defaultValue: 'all',
       inputUI: {
         type: 'dropdown',
         options: [
-          'atmos',
           'all',
+          'atmos',
           'off',
         ],
         displayConditions: {
@@ -133,8 +147,8 @@ const details = (): IpluginDetails => ({
       tooltip: `Which audio tracks the \${layout} token is filled in for, for example "768kbps - 5.1". The layout comes
       from ffprobe's channel_layout, so height channels are kept (5.1.2), and from the channel count when that is
       missing. \${channels} is always filled in.
-      \\natmos - only Atmos tracks
       \\nall - every audio track
+      \\natmos - only Atmos tracks
       \\noff - never`,
     },
   ],
@@ -152,8 +166,15 @@ type Stream = Record<string, any>;
 const roundTo16 = (bps: number): number => Math.round(bps / 1000 / 16) * 16;
 
 const streamBitrate = (stream: Stream): number => {
-  const tags = stream.tags || {};
-  return parseInt(tags['BPS-eng'] || tags.BPS || 0, 10) || parseInt(stream.bit_rate || 0, 10) || 0;
+  const tags = (stream.tags || {}) as Record<string, unknown>;
+  const bpsTags = Object.keys(tags)
+    .filter((key) => /^bps(-|$)/i.test(key))
+    .map((key) => tags[key]);
+  const candidates = [tags.BPS, tags['BPS-eng'], ...bpsTags, stream.bit_rate];
+  const found = candidates
+    .map((v) => parseInt(String(v || 0), 10))
+    .find((v) => Number.isFinite(v) && v > 0);
+  return found || 0;
 };
 
 const formatVideoBitrate = (bps: number, capitalKbps: boolean): string => {
@@ -161,6 +182,40 @@ const formatVideoBitrate = (bps: number, capitalKbps: boolean): string => {
   if (kbps <= 0) return '';
   if (kbps < 700) return `${roundTo16(bps)}${capitalKbps ? 'Kbps' : 'kbps'}`;
   return `${Math.round((kbps / 1000) * 2) / 2}Mbps`;
+};
+
+const VIDEO_CODEC_NAMES: Record<string, string> = {
+  hevc: 'HEVC',
+  h264: 'H.264',
+  av1: 'AV1',
+  vp9: 'VP9',
+  mpeg2video: 'MPEG-2',
+  vc1: 'VC-1',
+};
+
+const videoCodecLabel = (stream?: Stream): string => {
+  const codec = String((stream && stream.codec_name) || '').toLowerCase();
+  if (!codec) return '';
+  return VIDEO_CODEC_NAMES[codec] || codec.toUpperCase();
+};
+
+const videoResolutionLabel = (stream?: Stream, fileRes?: string): string => {
+  const resMap: Record<string, string> = {
+    '4KUHD': '2160p', DCI4K: '2160p', '8KUHD': '4320p',
+  };
+  if (fileRes) {
+    if (resMap[fileRes]) return resMap[fileRes];
+    if (/^\d{3,4}p$/i.test(fileRes)) return fileRes.toLowerCase();
+  }
+  const height = Number((stream && stream.height) || 0);
+  if (height >= 4320) return '4320p';
+  if (height >= 2160) return '2160p';
+  if (height >= 1440) return '1440p';
+  if (height >= 1080) return '1080p';
+  if (height >= 720) return '720p';
+  if (height >= 576) return '576p';
+  if (height > 0) return '480p';
+  return '';
 };
 
 const EMPTY = '@@EMPTY@@';
@@ -282,6 +337,8 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
     episodeTitle,
     releaseGroup,
     bitrate: formatVideoBitrate(videoBps, options.capitalKbps === true),
+    resolution: String(options.resolution || ''),
+    codec: String(options.codec || ''),
     source: findSource(tech, String(options.sourceNames || 'short')),
   };
 };
@@ -337,7 +394,7 @@ const languageName = (code: string): string => {
   }
 };
 
-const audioTitleValues = (stream: Stream, layoutMode = 'atmos', capitalKbps = false): Record<string, string> => {
+const audioTitleValues = (stream: Stream, layoutMode = 'all', capitalKbps = false): Record<string, string> => {
   const br = streamBitrate(stream);
   const isAtmos = /atmos/i.test(`${stream.profile || ''} ${(stream.tags && stream.tags.title) || ''}`);
   const addLayout = layoutMode === 'all' || (layoutMode === 'atmos' && isAtmos);
@@ -356,28 +413,66 @@ const audioTitleValues = (stream: Stream, layoutMode = 'atmos', capitalKbps = fa
 const buildAudioTitle = (
   stream: Stream,
   template = '${language} ${bitrate} - ${layout}',
-  layoutMode = 'atmos',
+  layoutMode = 'all',
   capitalKbps = false,
 ): string => fillTemplate(template, audioTitleValues(stream, layoutMode, capitalKbps));
 
-const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
+const runMkvPropEdit = async (args: IpluginInputArgs, spawnArgs: string[]): Promise<void> => {
+  const cli = new CLI({
+    cli: args.mkvpropeditPath,
+    spawnArgs,
+    spawnOpts: {},
+    jobLog: args.jobLog,
+    outputFilePath: '',
+    inputFileObj: args.inputFileObj,
+    logFullCliOutput: args.logFullCliOutput,
+    updateWorker: args.updateWorker,
+    args,
+  });
+  const res = await cli.runCli();
+  if (res.cliExitCode === 1 && !cli.cancelled) {
+    args.jobLog('MKVPropEdit completed with warnings\n');
+  } else if (res.cliExitCode !== 0) {
+    args.jobLog('mkvpropedit failed\n');
+    throw new Error('mkvpropedit failed');
+  }
+};
+
+const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
   const lib = require('../../../../../methods/lib')();
   // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
   args.inputs = lib.loadDefaultValues(args.inputs, details);
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { spawnSync } = require('child_process');
 
-  const done = { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
   const filePath = args.inputFileObj._id;
   if (!/\.mkv$/i.test(filePath)) {
     args.jobLog('Not an MKV file, skipping.\n');
-    return done;
+    return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
   }
 
-  const rawStreams = (args.inputFileObj.ffProbeData && args.inputFileObj.ffProbeData.streams) || [];
+  let fileObj = args.inputFileObj;
+  if (args.inputs.refreshTrackStats === true) {
+    args.jobLog('Refreshing MKV track statistics tags before building titles.\n');
+    await runMkvPropEdit(args, ['--add-track-statistics-tags', filePath]);
+    if (typeof args.scanIndividualFile === 'function') {
+      fileObj = await args.scanIndividualFile(
+        {
+          _id: filePath,
+          file: fileObj.file,
+          DB: fileObj.DB,
+          footprintId: fileObj.footprintId,
+        },
+        { exifToolScan: false, mediaInfoScan: false, closedCaptionScan: false },
+      );
+    }
+  }
+
+  const rawStreams = (fileObj.ffProbeData && fileObj.ffProbeData.streams) || [];
   const streams: Stream[] = Array.isArray(rawStreams) ? rawStreams : Object.values(rawStreams);
-  const videoStream = streams.find((s) => s.codec_type === 'video'
-    && !['mjpeg', 'png'].includes(String(s.codec_name || '').toLowerCase()));
+  const videoStreams = streams.filter((s) => s.codec_type === 'video');
+  const videoIndex = videoStreams.findIndex(
+    (s) => !['mjpeg', 'png'].includes(String(s.codec_name || '').toLowerCase()),
+  );
+  const videoStream = videoIndex >= 0 ? videoStreams[videoIndex] : undefined;
   const audioStreams = streams.filter((s) => s.codec_type === 'audio');
   const mkvArgs: string[] = [filePath];
   const capitalKbps = args.inputs.capitalKbps === true;
@@ -385,19 +480,20 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   const template = String(args.inputs.videoTemplate).trim();
   if (args.inputs.setVideoTitle === true && template && videoStream) {
     const nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
-    const fileBitRate = parseInt(String((args.inputFileObj as unknown as Stream).bit_rate || 0), 10);
+    const fileBitRate = parseInt(String((fileObj as unknown as Stream).bit_rate || 0), 10);
     const videoBps = streamBitrate(videoStream) || fileBitRate;
     const values = buildVideoTitleValues(nameSource, videoBps, {
       capitalKbps,
       sourceNames: args.inputs.sourceNames,
+      resolution: videoResolutionLabel(videoStream, fileObj.video_resolution),
+      codec: videoCodecLabel(videoStream),
     });
-    let newTitle = fillTemplate(template, values);
+    const newTitle = fillTemplate(template, values);
     const currentTitle = String((videoStream.tags && videoStream.tags.title) || '');
-    const cqpMatch = currentTitle.match(/- CQP \d+$/);
-    if (cqpMatch && !newTitle.includes('CQP')) newTitle = `${newTitle} ${cqpMatch[0]}`;
     if (newTitle && newTitle !== currentTitle) {
-      args.jobLog(`Setting video title: "${newTitle}"\n`);
-      mkvArgs.push('--edit', 'track:v1', '--set', `name=${newTitle}`);
+      const trackNum = videoIndex + 1;
+      args.jobLog(`Setting video track ${trackNum} title: "${newTitle}"\n`);
+      mkvArgs.push('--edit', `track:v${trackNum}`, '--set', `name=${newTitle}`);
     }
   }
 
@@ -413,14 +509,10 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
 
   if (mkvArgs.length === 1) {
     args.jobLog('Track titles already correct.\n');
-    return done;
+    return { outputFileObj: fileObj, outputNumber: 1, variables: args.variables };
   }
-  const res = spawnSync(args.mkvpropeditPath, mkvArgs, { encoding: 'utf8', timeout: 60000 });
-  if (res.status !== 0 && res.status !== 1) {
-    args.jobLog(`mkvpropedit failed: ${res.stderr || res.stdout || res.error}\n`);
-    throw new Error('mkvpropedit failed');
-  }
-  return done;
+  await runMkvPropEdit(args, mkvArgs);
+  return { outputFileObj: fileObj, outputNumber: 1, variables: args.variables };
 };
 
 export {

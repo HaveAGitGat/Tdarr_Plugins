@@ -1,9 +1,15 @@
 /* eslint-disable import/first, no-template-curly-in-string */
 import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
 
-const mockSpawnSync = jest.fn();
+const mockRunCli = jest.fn();
+const cliConfigs: { cli: string, spawnArgs: string[] }[] = [];
 
-jest.mock('child_process', () => ({ spawnSync: mockSpawnSync }));
+jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/cliUtils', () => ({
+  CLI: jest.fn().mockImplementation((cfg: { cli: string, spawnArgs: string[] }) => {
+    cliConfigs.push(cfg);
+    return { runCli: mockRunCli, cancelled: false };
+  }),
+}));
 
 import {
   buildAudioTitle, buildVideoTitleValues, fillTemplate, layoutLabel, plugin,
@@ -77,6 +83,15 @@ describe('setVideoAudioTrackTitles video titles', () => {
     expect(source('Paper.Moons.2023.1080p.HDTS.x264-GRPC.mkv', 'specific')).toBe('TELESYNC');
   });
 
+  it('should support general resolution and codec tokens', () => {
+    const values = buildVideoTitleValues('/media/Mad Max (1979).mkv', 5500000, {
+      resolution: '1080p',
+      codec: 'HEVC',
+    });
+    expect(fillTemplate('${title} - ${resolution} ${codec} (${bitrate})', values))
+      .toBe('Mad Max - 1080p HEVC (5.5Mbps)');
+  });
+
   it('should capitalize the k in Kbps when asked', () => {
     expect(videoTitle('Paper.Moons.2023.1080p.BluRay.x264-GRPC.mkv', 640000, { capitalKbps: true }))
       .toBe('Paper Moons | GRPC - 640Kbps - Bluray');
@@ -103,11 +118,12 @@ describe('setVideoAudioTrackTitles audio titles', () => {
     tags: { language: 'eng' },
   };
 
-  it('should use language, bitrate and the layout for Atmos tracks by default', () => {
-    expect(buildAudioTitle(stereo)).toBe('Swedish 128kbps');
+  it('should include language, bitrate and channel layout by default', () => {
+    expect(buildAudioTitle(stereo)).toBe('Swedish 128kbps - 2.0');
     expect(buildAudioTitle(ddpAtmos)).toBe('English 768kbps - 5.1');
-    expect(buildAudioTitle({ channels: 6, tags: { BPS: '640000' } })).toBe('640kbps');
-    expect(buildAudioTitle({ channels: 2, tags: { language: 'und' } })).toBe('');
+    expect(buildAudioTitle({ channels: 6, tags: { BPS: '640000' } })).toBe('640kbps - 5.1');
+    expect(buildAudioTitle({ channels: 2, tags: { language: 'und' } }, '${language} ${bitrate} - ${layout}', 'off'))
+      .toBe('');
   });
 
   it('should fill in every token', () => {
@@ -118,9 +134,10 @@ describe('setVideoAudioTrackTitles audio titles', () => {
     expect(buildAudioTitle({ codec_name: 'pcm_s24le', channels: 2 }, '${codec}')).toBe('PCM');
   });
 
-  it('should add the layout to every track or none, as chosen', () => {
+  it('should add the layout to every track, atmos only, or none', () => {
     expect(buildAudioTitle(stereo, '${bitrate} - ${layout}', 'all')).toBe('128kbps - 2.0');
     expect(buildAudioTitle(stereo, '${bitrate} - ${layout}', 'atmos')).toBe('128kbps');
+    expect(buildAudioTitle(ddpAtmos, '${bitrate} - ${layout}', 'atmos')).toBe('768kbps - 5.1');
     expect(buildAudioTitle({ ...atmos, channels: 8, channel_layout: '7.1' }, '${bitrate} - ${layout}', 'off'))
       .toBe('4000kbps');
     expect(buildAudioTitle({ channels: 2, tags: { BPS: '640000' } }, '${bitrate} - ${layout}', 'all', true))
@@ -139,71 +156,151 @@ describe('setVideoAudioTrackTitles audio titles', () => {
 });
 
 describe('setVideoAudioTrackTitles plugin', () => {
-  const makeArgs = (fileName: string, streams: Record<string, unknown>[], inputs = {}): IpluginInputArgs => ({
-    inputs,
+  const makeArgs = (
+    fileName: string,
+    streams: Record<string, unknown>[],
+    inputs: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ): IpluginInputArgs => ({
+    inputs: { refreshTrackStats: false, ...inputs },
     variables: {} as IpluginInputArgs['variables'],
     inputFileObj: { _id: `/media/${fileName}`, ffProbeData: { streams } },
     originalLibraryFile: { _id: `/media/${fileName}` },
     mkvpropeditPath: 'mkvpropedit',
     ffmpegPath: 'ffmpeg',
+    logFullCliOutput: false,
+    updateWorker: jest.fn(),
     jobLog: jest.fn(),
+    ...extra,
   } as unknown as IpluginInputArgs);
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSpawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
+    cliConfigs.length = 0;
+    mockRunCli.mockResolvedValue({ cliExitCode: 0 });
   });
 
-  it('should set wrong titles with one mkvpropedit call', () => {
+  it('should set wrong titles with one mkvpropedit call', async () => {
     const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
       { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '24453860' } },
       {
         codec_type: 'audio', codec_name: 'opus', channels: 6, tags: { BPS: '288000', title: 'old' },
       },
     ]);
-    const result = plugin(args);
+    const result = await plugin(args);
 
     expect(result.outputNumber).toBe(1);
-    expect(mockSpawnSync).toHaveBeenCalledTimes(1);
-    expect(mockSpawnSync.mock.calls[0][1]).toEqual([
+    expect(cliConfigs).toHaveLength(1);
+    expect(cliConfigs[0].spawnArgs).toEqual([
       '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
       '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEB',
-      '--edit', 'track:a1', '--set', 'name=288kbps',
+      '--edit', 'track:a1', '--set', 'name=288kbps - 5.1',
     ]);
   });
 
-  it('should pass the source and Kbps settings through to the titles', () => {
+  it('should target track:v2 when the first video stream is cover art', async () => {
+    const args = makeArgs('Cold Station (1982) (WEBDL-1080p H.265 - GRPE).mkv', [
+      { codec_type: 'video', codec_name: 'mjpeg' },
+      {
+        codec_type: 'video', codec_name: 'hevc', height: 1080, tags: { BPS: '5500000' },
+      },
+    ], { setAudioTitles: false });
+    await plugin(args);
+
+    expect(cliConfigs[0].spawnArgs).toEqual([
+      '/media/Cold Station (1982) (WEBDL-1080p H.265 - GRPE).mkv',
+      '--edit', 'track:v2', '--set', 'name=Cold Station | GRPE - 5.5Mbps - WEB',
+    ]);
+  });
+
+  it('should refresh stale track statistics tags and rescan before building titles', async () => {
+    const scanIndividualFile = jest.fn().mockResolvedValue({
+      _id: '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
+      ffProbeData: {
+        streams: [
+          { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '1500000' } },
+          {
+            codec_type: 'audio', codec_name: 'opus', channels: 2, tags: { language: 'eng', BPS: '96000' },
+          },
+        ],
+      },
+    });
+    const args = makeArgs(
+      'Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
+      [
+        { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '10000000' } },
+        {
+          codec_type: 'audio', codec_name: 'opus', channels: 2, tags: { language: 'eng', BPS: '640000' },
+        },
+      ],
+      { refreshTrackStats: true },
+      { scanIndividualFile },
+    );
+
+    const res = await plugin(args);
+
+    expect(cliConfigs).toHaveLength(2);
+    expect(cliConfigs[0].spawnArgs).toEqual([
+      '--add-track-statistics-tags',
+      '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
+    ]);
+    expect(scanIndividualFile).toHaveBeenCalledTimes(1);
+    expect(cliConfigs[1].spawnArgs).toEqual([
+      '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
+      '--edit', 'track:v1', '--set', 'name=Movie | GRP - 1.5Mbps - WEB',
+      '--edit', 'track:a1', '--set', 'name=English 96kbps - 2.0',
+    ]);
+    expect(res.outputFileObj).toBe(await scanIndividualFile.mock.results[0].value);
+  });
+
+  it('should handle streams with no bitrate metadata cleanly', async () => {
+    const args = makeArgs('Movie (2020).mkv', [
+      { codec_type: 'video', codec_name: 'hevc', height: 1080 },
+      {
+        codec_type: 'audio', codec_name: 'opus', channels: 2, tags: { language: 'eng' },
+      },
+    ]);
+    await plugin(args);
+
+    expect(cliConfigs[0].spawnArgs).toEqual([
+      '/media/Movie (2020).mkv',
+      '--edit', 'track:v1', '--set', 'name=Movie',
+      '--edit', 'track:a1', '--set', 'name=English 2.0',
+    ]);
+  });
+
+  it('should pass the source, Kbps and channelLayout settings through', async () => {
     const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
       { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '24453860' } },
       {
         codec_type: 'audio', codec_name: 'opus', channels: 6, channel_layout: '5.1', tags: { BPS: '288000' },
       },
-    ], { sourceNames: 'specific', capitalKbps: true, channelLayout: 'all' });
-    plugin(args);
+    ], { sourceNames: 'specific', capitalKbps: true, channelLayout: 'atmos' });
+    await plugin(args);
 
-    expect(mockSpawnSync.mock.calls[0][1]).toEqual([
+    expect(cliConfigs[0].spawnArgs).toEqual([
       '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
       '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEBDL',
-      '--edit', 'track:a1', '--set', 'name=288Kbps - 5.1',
+      '--edit', 'track:a1', '--set', 'name=288Kbps',
     ]);
   });
 
-  it('should leave audio titles alone when Set Audio Titles is off', () => {
+  it('should leave audio titles alone when Set Audio Titles is off', async () => {
     const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
       { codec_type: 'video', codec_name: 'hevc', tags: { BPS: '24453860' } },
       {
         codec_type: 'audio', codec_name: 'opus', channels: 6, tags: { BPS: '288000', language: 'eng', title: 'old' },
       },
     ], { setAudioTitles: false });
-    plugin(args);
+    await plugin(args);
 
-    expect(mockSpawnSync.mock.calls[0][1]).toEqual([
+    expect(cliConfigs[0].spawnArgs).toEqual([
       '/media/Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv',
       '--edit', 'track:v1', '--set', 'name=Cold Station | GRPE - 24.5Mbps - WEB',
     ]);
   });
 
-  it('should not call mkvpropedit when titles are already correct', () => {
+  it('should not call mkvpropedit when titles are already correct', async () => {
     const args = makeArgs('Cold Station (1982) (WEBDL-2160p HDR10 H.265 Opus 5.1 - GRPE).mkv', [
       {
         codec_type: 'video',
@@ -211,26 +308,26 @@ describe('setVideoAudioTrackTitles plugin', () => {
         tags: { BPS: '24453860', title: 'Cold Station | GRPE - 24.5Mbps - WEB' },
       },
       {
-        codec_type: 'audio', codec_name: 'opus', channels: 6, tags: { BPS: '288000', title: '288kbps' },
+        codec_type: 'audio', codec_name: 'opus', channels: 6, tags: { BPS: '288000', title: '288kbps - 5.1' },
       },
     ]);
-    plugin(args);
+    await plugin(args);
 
-    expect(mockSpawnSync).not.toHaveBeenCalled();
+    expect(cliConfigs).toHaveLength(0);
   });
 
-  it('should skip files that are not MKV', () => {
-    plugin(makeArgs('Movie.mp4', [{ codec_type: 'video', codec_name: 'h264' }]));
+  it('should skip files that are not MKV', async () => {
+    await plugin(makeArgs('Movie.mp4', [{ codec_type: 'video', codec_name: 'h264' }]));
 
-    expect(mockSpawnSync).not.toHaveBeenCalled();
+    expect(cliConfigs).toHaveLength(0);
   });
 
-  it('should throw when mkvpropedit fails', () => {
-    mockSpawnSync.mockReturnValue({ status: 2, stdout: '', stderr: 'broken' });
+  it('should throw when mkvpropedit fails', async () => {
+    mockRunCli.mockResolvedValue({ cliExitCode: 2 });
     const args = makeArgs('Movie (2020) (WEBDL-1080p H.264 - Group).mkv', [
       { codec_type: 'video', codec_name: 'h264', tags: { BPS: '5000000' } },
     ]);
 
-    expect(() => plugin(args)).toThrow('mkvpropedit failed');
+    await expect(plugin(args)).rejects.toThrow('mkvpropedit failed');
   });
 });
