@@ -242,6 +242,8 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
   inputs = lib.loadDefaultValues(inputs, details);
   // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
   const axios = require('axios').default;
+  // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
+  const languages = require('@cospired/i18n-iso-languages');
 
   response.container = `.${file.container}`;
   let prio = ['radarr', 'sonarr'];
@@ -280,8 +282,6 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
           if (radarrResult) {
             imdbId = radarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Radarr \n`;
-            // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
-            const languages = require('@cospired/i18n-iso-languages');
             tmdbResult = { original_language: languages.getAlpha2Code(radarrResult.originalLanguage.name, 'en') };
           } else {
             response.infoLog += "Couldn't grab ID from Radarr \n";
@@ -307,12 +307,8 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
             imdbId = sonarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Sonarr \n`;
             // Sonarr v4 returns the original language like Radarr, so TMDB is only a fallback
-            if (sonarrResult.originalLanguage) {
-              // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
-              const languages = require('@cospired/i18n-iso-languages');
-              const originalLanguage = languages.getAlpha2Code(sonarrResult.originalLanguage.name, 'en');
-              if (originalLanguage) tmdbResult = { original_language: originalLanguage };
-            }
+            const originalLanguage = languages.getAlpha2Code(sonarrResult.originalLanguage?.name, 'en');
+            if (originalLanguage) tmdbResult = { original_language: originalLanguage };
           } else {
             response.infoLog += "Couldn't grab ID from Sonarr \n";
             imdbId = fileNameEncoded;
