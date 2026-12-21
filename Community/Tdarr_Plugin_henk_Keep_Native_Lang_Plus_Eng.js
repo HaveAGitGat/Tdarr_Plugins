@@ -1,6 +1,5 @@
 /* eslint-disable no-await-in-loop */
 module.exports.dependencies = ['axios@0.27.2', '@cospired/i18n-iso-languages@4.2.0'];
-// tdarrSkipTest
 const details = () => ({
   id: 'Tdarr_Plugin_henk_Keep_Native_Lang_Plus_Eng',
   Stage: 'Pre-processing',
@@ -12,7 +11,7 @@ const details = () => ({
     'Native' languages are the ones that are listed on imdb. It does an API call to 
     Radarr, Sonarr to check if the movie/series exists and grabs the IMDB id. As a last resort it 
     falls back to the IMDB id in the filename.`,
-  Version: '1.2',
+  Version: '1.3',
   Tags: 'pre-processing,configurable',
   Inputs: [
     {
@@ -117,6 +116,15 @@ const normalizeUrl = (url) => {
   return `http://${url}`;
 };
 
+// Converts a language tag such as en, en-US or fra to its ISO 639-2/B code (eng, fre)
+const normalizeLang = (languages, code) => {
+  if (!code) return '';
+  const base = String(code).trim().toLowerCase().split(/[-_]/)[0];
+  const alpha3 = languages.toAlpha3B(base) || base;
+  // Bokmål and Nynorsk count as Norwegian
+  return ['nob', 'nno'].includes(alpha3) ? 'nor' : alpha3;
+};
+
 const processStreams = (result, file, user_langs) => {
   // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
   const languages = require('@cospired/i18n-iso-languages');
@@ -132,15 +140,14 @@ const processStreams = (result, file, user_langs) => {
 
   let langs = [];
 
-  langs.push(languages.alpha2ToAlpha3B(langsTemp));
+  const nativeLang = normalizeLang(languages, langsTemp);
+  langs.push(nativeLang);
 
   // Some console reporting for clarification of what the plugin is using and reporting.
-  response.infoLog += `Original language: ${langsTemp}, Using code: ${languages.alpha2ToAlpha3B(
-    langsTemp,
-  )}\n`;
+  response.infoLog += `Original language: ${langsTemp}, Using code: ${nativeLang}\n`;
 
   if (user_langs) {
-    langs = langs.concat(user_langs);
+    langs = langs.concat(user_langs.map((l) => normalizeLang(languages, l)));
   }
   if (!langs.includes('eng')) langs.push('eng');
   if (!langs.includes('und')) langs.push('und');
@@ -164,19 +171,19 @@ const processStreams = (result, file, user_langs) => {
         continue;
       }
       if (stream.tags.language) {
-        if (langs.includes(stream.tags.language)) {
+        const streamLang = normalizeLang(languages, stream.tags.language);
+        if (langs.includes(streamLang)) {
           tracks.keep.push(streamIndex);
         } else {
           tracks.remove.push(streamIndex);
           response.preset += `-map -0:a:${streamIndex} `;
-          tracks.remLangs += `${languages.getName(
-            stream.tags.language,
-            'en',
-          )}, `;
+          tracks.remLangs += `${languages.getName(streamLang, 'en')}, `;
         }
         streamIndex += 1;
       } else {
         response.infoLog += `☒No language tag found on audio track ${streamIndex}. Keeping it. \n`;
+        tracks.keep.push(streamIndex);
+        streamIndex += 1;
       }
     }
   }
