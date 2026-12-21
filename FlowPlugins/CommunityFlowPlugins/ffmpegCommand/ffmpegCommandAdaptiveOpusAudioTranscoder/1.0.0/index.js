@@ -46,7 +46,7 @@ var groups = ['base', 'ac3', 'eac3', 'atmos'];
 var thresholdName = function (group, layout) { return "copyThreshold_".concat(group, "_").concat(layout); };
 var details = function () { return ({
     name: 'Adaptive Opus Audio Transcoder',
-    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen.\n  Layouts: 5 to 7 channels uses the 5.1 settings, 8 or more uses the 7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
+    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen (Opus streams with unknown bitrate are\n  always copied so they are not re-encoded on later runs). Note that FFmpeg-muxed MKV files often lack audio bitrate\n  metadata unless track statistics tags are present.\n  Layouts: 5 to 7 channels (or 3 to 4 channel LFE layouts remapped to 5.1) uses the 5.1 settings, 8 or more uses the\n  7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
     style: {
         borderColor: '#6efefc',
     },
@@ -111,7 +111,7 @@ var details = function () { return ({
             type: 'string',
             defaultValue: 'transcode',
             inputUI: { type: 'dropdown', options: ['transcode', 'copy'] },
-            tooltip: "What to do with lossy streams whose bitrate is not in the file's metadata.\n      transcode uses the \"Unknown Bitrate Stereo Bitrate\" for stereo and the 5.1/7.1 bitrates otherwise.",
+            tooltip: "What to do with lossy streams whose bitrate is not in the file's metadata (common in FFmpeg-muxed MKVs).\n      Opus streams with an unknown bitrate are always copied so they are never re-encoded in a loop.\n      transcode uses the \"Unknown Bitrate Stereo Bitrate\" for stereo and the 5.1/7.1 bitrates otherwise.",
         },
         {
             label: 'Unknown Bitrate Stereo Bitrate',
@@ -152,7 +152,7 @@ var details = function () { return ({
             type: 'boolean',
             defaultValue: 'true',
             inputUI: { type: 'switch' },
-            tooltip: "Write a BPS tag with the new bitrate on transcoded streams, so players like Jellyfin show it.\n      Old stream tags (BPS, DURATION etc.) are always cleared on transcoded streams, keeping the language.",
+            tooltip: "Write a BPS tag with the new bitrate on transcoded streams, so players like Jellyfin show it and\n      subsequent runs know the bitrate. Old stream tags (BPS, DURATION etc.) are always cleared on transcoded streams,\n      keeping the language.",
         },
     ], false),
     outputs: [
@@ -167,7 +167,8 @@ var losslessCodecs = ['flac', 'alac', 'truehd', 'mlp'];
 // libopus (mapping family 1) only accepts the Vorbis channel layouts. Other layouts are remapped to the
 // smallest Vorbis layout that keeps every channel, with an LFE channel when the source has one.
 var vorbisLayout = function (channels, sourceLayout) {
-    var layout = sourceLayout.toLowerCase();
+    var rawLayout = sourceLayout.trim().toLowerCase();
+    var layout = /^\d+\s*channels?$/.test(rawLayout) ? '' : rawLayout;
     if (['3.0', 'quad', '5.0', '5.1', '6.1', '7.1'].includes(layout))
         return layout;
     // without a known layout, 6 and 8 channels are almost always 5.1 and 7.1
@@ -188,7 +189,10 @@ var vorbisLayout = function (channels, sourceLayout) {
 var dtsCodecs = ['dts', 'dca', 'dts_hd_ma', 'dts-hd_ma'];
 var getStreamBitrate = function (stream) {
     var tags = (stream.tags || {});
-    var candidates = [stream.bit_rate, tags['BPS-eng'], tags.BPS];
+    var bpsTags = Object.keys(tags)
+        .filter(function (key) { return /^bps(-|$)/i.test(key); })
+        .map(function (key) { return tags[key]; });
+    var candidates = __spreadArray([stream.bit_rate, tags.BPS, tags['BPS-eng']], bpsTags, true);
     for (var i = 0; i < candidates.length; i++) {
         var value = parseInt(String(candidates[i] || 0), 10);
         if (value > 0) {
@@ -212,11 +216,12 @@ var plugin = function (args) {
         }
         var codec = String(stream.codec_name || '').toLowerCase();
         var channels = parseInt(String(stream.channels || 2), 10);
+        var remappedLayout = channels > 2 ? vorbisLayout(channels, String(stream.channel_layout || '')) : '';
         var layout = 'stereo';
-        if (channels >= 8) {
+        if (channels >= 8 || remappedLayout === '7.1') {
             layout = 'surround71';
         }
-        else if (channels >= 5) {
+        else if (channels >= 5 || remappedLayout === '5.1' || remappedLayout === '6.1') {
             layout = 'surround51';
         }
         var bitrate = getStreamBitrate(stream);
@@ -232,9 +237,14 @@ var plugin = function (args) {
             reason = 'lossless/DTS transcoding is off';
         }
         else if (bitrate === 0) {
-            reason = 'unknown bitrate';
-            if (inputs.unknownBitrate === 'transcode') {
-                target = layout === 'stereo' ? num('unknownStereoBitrate') : num("".concat(layout, "Bitrate"));
+            if (codec === 'opus') {
+                reason = 'opus with unknown bitrate';
+            }
+            else {
+                reason = 'unknown bitrate';
+                if (inputs.unknownBitrate === 'transcode') {
+                    target = layout === 'stereo' ? num('unknownStereoBitrate') : num("".concat(layout, "Bitrate"));
+                }
             }
         }
         else {
@@ -260,8 +270,7 @@ var plugin = function (args) {
         args.jobLog("Audio stream ".concat(stream.index, " (").concat(codec, ", ").concat(channels, "ch): Opus ").concat(target, "k (").concat(reason, ")\n"));
         stream.outputArgs.push('-c:{outputIndex}', 'libopus', '-b:{outputIndex}', "".concat(target, "k"), '-vbr:{outputIndex}', 'on', '-compression_level:{outputIndex}', '10');
         if (channels > 2) {
-            var layoutName = vorbisLayout(channels, String(stream.channel_layout || ''));
-            stream.outputArgs.push('-filter:{outputIndex}', "aformat=channel_layouts=".concat(layoutName));
+            stream.outputArgs.push('-filter:{outputIndex}', "aformat=channel_layouts=".concat(remappedLayout));
         }
         stream.outputArgs.push('-mapping_family:{outputIndex}', '1');
         // Clear this stream's old tags (BPS, DURATION, title...) one by one. -map_metadata:s would also stop ffmpeg

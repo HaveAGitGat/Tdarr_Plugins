@@ -159,8 +159,29 @@ describe('ffmpegCommandAdaptiveOpusAudioTranscoder Plugin', () => {
     expect(filterOf(8, '7.1')).toBe('aformat=channel_layouts=7.1');
     expect(filterOf(5)).toBe('aformat=channel_layouts=5.0');
     expect(filterOf(6)).toBe('aformat=channel_layouts=5.1');
+    expect(filterOf(6, '6 channels')).toBe('aformat=channel_layouts=5.1');
+    expect(filterOf(8, '8 channels')).toBe('aformat=channel_layouts=7.1');
     expect(filterOf(8)).toBe('aformat=channel_layouts=7.1');
     expect(run({ codec_name: 'flac', channels: 2 })).not.toContain('-filter:{outputIndex}');
+  });
+
+  it('should use the 5.1 bitrate when a 3-channel LFE stream is remapped to 5.1', () => {
+    const args = run({ codec_name: 'flac', channels: 3, channel_layout: '2.1' });
+    expect(bitrateOf(args)).toBe('288k');
+    expect(args).toContain('aformat=channel_layouts=5.1');
+  });
+
+  it('should not re-encode its own Opus output on a second run, with or without BPS tag', () => {
+    const noBps = makeArgs([audio(1, { codec_name: 'opus', channels: 6, tags: { language: 'eng' } })]);
+    expect(plugin(noBps).variables.ffmpegCommand.shouldProcess).toBe(false);
+
+    const withBps = makeArgs([audio(1, {
+      codec_name: 'opus', channels: 6, tags: { language: 'eng', BPS: '288000' },
+    })]);
+    expect(plugin(withBps).variables.ffmpegCommand.shouldProcess).toBe(false);
+
+    const highBps = run({ codec_name: 'opus', channels: 6, tags: { language: 'eng', BPS: '448000' } });
+    expect(bitrateOf(highBps)).toBe('288k');
   });
 
   it('should treat 5 channels as 5.1', () => {
