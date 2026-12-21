@@ -48,7 +48,8 @@ const details = () => ({
       },
       tooltip:
         'Input your TMDB api (v3) key here. (https://www.themoviedb.org/)'
-        + ' Only used when Sonarr does not return the original language (e.g. Sonarr v3).',
+        + ' Only used with Sonarr, when it finds no match, returns no original language (e.g. Sonarr v3)'
+        + ' or returns English, which it also uses for languages it does not support.',
     },
     {
       name: 'radarr_api_key',
@@ -126,9 +127,18 @@ const normalizeLang = (languages, code) => {
   return ['nob', 'nno'].includes(alpha3) ? 'nor' : alpha3;
 };
 
-const processStreams = (result, file, user_langs) => {
-  // eslint-disable-next-line import/no-unresolved,import/no-extraneous-dependencies
-  const languages = require('@cospired/i18n-iso-languages');
+// Radarr/Sonarr language names that the language package doesn't recognise
+const arrLanguageCodes = {
+  Flemish: 'nl',
+  Greek: 'el',
+  Hebrew: 'he',
+  'Portuguese (Brazil)': 'pt',
+  'Spanish (Latino)': 'es',
+};
+
+const getArrLanguageCode = (languages, name) => arrLanguageCodes[name] || languages.getAlpha2Code(name, 'en');
+
+const processStreams = (languages, result, file, user_langs) => {
   const tracks = {
     keep: [],
     remove: [],
@@ -282,7 +292,7 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
           if (radarrResult) {
             imdbId = radarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Radarr \n`;
-            tmdbResult = { original_language: languages.getAlpha2Code(radarrResult.originalLanguage.name, 'en') };
+            tmdbResult = { original_language: getArrLanguageCode(languages, radarrResult.originalLanguage.name) };
           } else {
             response.infoLog += "Couldn't grab ID from Radarr \n";
             imdbId = fileNameEncoded;
@@ -306,20 +316,23 @@ const plugin = async (file, librarySettings, inputs, otherArguments) => {
           if (sonarrResult) {
             imdbId = sonarrResult.imdbId;
             response.infoLog += `Grabbed ID (${imdbId}) from Sonarr \n`;
-            // Sonarr v4 returns the original language like Radarr, so TMDB is only a fallback
-            const originalLanguage = languages.getAlpha2Code(sonarrResult.originalLanguage?.name, 'en');
+            const originalLanguage = getArrLanguageCode(languages, sonarrResult.originalLanguage?.name);
             if (originalLanguage) tmdbResult = { original_language: originalLanguage };
           } else {
             response.infoLog += "Couldn't grab ID from Sonarr \n";
             imdbId = fileNameEncoded;
           }
-          if (!tmdbResult) tmdbResult = await tmdbApi(imdbId, inputs.api_key, axios);
+          // Sonarr v3 returns no original language, and v4 returns English for languages it doesn't support
+          if (!tmdbResult || (tmdbResult.original_language === 'en' && inputs.api_key)) {
+            tmdbResult = await tmdbApi(imdbId, inputs.api_key, axios) || tmdbResult;
+          }
         }
     }
   }
 
   if (tmdbResult) {
     const tracks = processStreams(
+      languages,
       tmdbResult,
       file,
       inputs.user_langs ? inputs.user_langs.split(',') : '',

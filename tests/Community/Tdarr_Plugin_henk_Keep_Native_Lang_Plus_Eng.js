@@ -9,13 +9,18 @@ const run = require('../helpers/run');
 const responses = {
   'http://radarr-jpn:7878/': { movie: { imdbId: 'tt0000001', originalLanguage: { name: 'Japanese' } } },
   'http://radarr-nor:7878/': { movie: { imdbId: 'tt0000002', originalLanguage: { name: 'Norwegian' } } },
+  'http://radarr-gre:7878/': { movie: { imdbId: 'tt0000003', originalLanguage: { name: 'Greek' } } },
   // Sonarr v4 returns the original language
   'http://sonarr-v4:8989/': { series: { imdbId: 'tt0000010', originalLanguage: { name: 'Japanese' } } },
-  // Sonarr v3 does not
+  'http://sonarr-heb:8989/': { series: { imdbId: 'tt0000012', originalLanguage: { name: 'Hebrew' } } },
+  // Sonarr v4 returns English for languages it doesn't support
+  'http://sonarr-tgl:8989/': { series: { imdbId: 'tt0000013', originalLanguage: { name: 'English' } } },
+  // Sonarr v3 does not return it
   'http://sonarr-v3:8989/': { series: { imdbId: 'tt0000011' } },
   // TMDB disagrees with Sonarr v4 about tt0000010
   'https://api.themoviedb.org/3/find/tt0000010?': { movie_results: [], tv_results: [{ original_language: 'en' }] },
   'https://api.themoviedb.org/3/find/tt0000011?': { movie_results: [], tv_results: [{ original_language: 'ja' }] },
+  'https://api.themoviedb.org/3/find/tt0000013?': { movie_results: [], tv_results: [{ original_language: 'tl' }] },
 };
 
 axios.get = (url) => {
@@ -43,17 +48,16 @@ const radarrInputs = (host) => ({
   radarr_url: host,
 });
 
-const sonarrInputs = (host, extra) => ({
+const sonarrInputs = (host) => ({
   priority: 'sonarr',
   sonarr_api_key: 'key',
   sonarr_url: host,
-  ...extra,
 });
 
-// a:4 becomes Japanese, so the series' native track is in the file
-const withJapaneseTrack = (streams) => {
+// Changes a:4 to the native language, so there is a native track to keep
+const withNativeTrack = (language) => (streams) => {
   // eslint-disable-next-line no-param-reassign
-  streams[5].tags.language = 'jpn';
+  streams[5].tags.language = language;
 };
 
 const preset = (maps) => `, -map 0 ${maps} -c copy -max_muxing_queue_size 9999`;
@@ -219,7 +223,7 @@ const tests = [
   {
     // Sonarr v4 without a TMDB key uses Sonarr's original language
     input: {
-      file: sampleWith(withJapaneseTrack),
+      file: sampleWith(withNativeTrack('jpn')),
       librarySettings: {},
       inputs: sonarrInputs('sonarr-v4:8989'),
       otherArguments: {},
@@ -237,9 +241,12 @@ const tests = [
   {
     // Sonarr v4 wins over TMDB when they disagree, so the Japanese track is kept
     input: {
-      file: sampleWith(withJapaneseTrack),
+      file: sampleWith(withNativeTrack('jpn')),
       librarySettings: {},
-      inputs: sonarrInputs('sonarr-v4:8989', { api_key: 'tmdb' }),
+      inputs: {
+        ...sonarrInputs('sonarr-v4:8989'),
+        api_key: 'tmdb',
+      },
       otherArguments: {},
     },
     output: {
@@ -255,9 +262,12 @@ const tests = [
   {
     // Sonarr v3 has no original language, so TMDB is used
     input: {
-      file: sampleWith(withJapaneseTrack),
+      file: sampleWith(withNativeTrack('jpn')),
       librarySettings: {},
-      inputs: sonarrInputs('sonarr-v3:8989', { api_key: 'tmdb' }),
+      inputs: {
+        ...sonarrInputs('sonarr-v3:8989'),
+        api_key: 'tmdb',
+      },
       otherArguments: {},
     },
     output: {
@@ -268,6 +278,63 @@ const tests = [
       FFmpegMode: true,
       reQueueAfter: false,
       infoLog: 'Grabbed ID (tt0000011) from Sonarr \nOriginal language: ja, Using code: jpn\nKeeping languages: Japanese, English, undefined\n☑Removing tracks with languages: French. \n\n',
+    },
+  },
+  {
+    // Sonarr's Hebrew is Hebrew (modern) in the language package
+    input: {
+      file: sampleWith(withNativeTrack('heb')),
+      librarySettings: {},
+      inputs: sonarrInputs('sonarr-heb:8989'),
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000012) from Sonarr \nOriginal language: he, Using code: heb\nKeeping languages: Hebrew (modern), English, undefined\n☑Removing tracks with languages: French. \n\n',
+    },
+  },
+  {
+    // Radarr's Greek is Greek (modern) in the language package
+    input: {
+      file: sampleWith(withNativeTrack('gre')),
+      librarySettings: {},
+      inputs: radarrInputs('radarr-gre:7878'),
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000003) from Radarr \nOriginal language: el, Using code: gre\nKeeping languages: Greek (modern), English, undefined\n☑Removing tracks with languages: French. \n\n',
+    },
+  },
+  {
+    // Sonarr returns English for a Tagalog series, so TMDB's language is used
+    input: {
+      file: sampleWith(withNativeTrack('tgl')),
+      librarySettings: {},
+      inputs: {
+        ...sonarrInputs('sonarr-tgl:8989'),
+        api_key: 'tmdb',
+      },
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:3 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: 'Grabbed ID (tt0000013) from Sonarr \nOriginal language: tl, Using code: tgl\nKeeping languages: Tagalog, English, undefined\n☑Removing tracks with languages: French. \n\n',
     },
   },
   {
