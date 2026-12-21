@@ -93,6 +93,47 @@ const tests = [
         + '☒Audio stream 0:a:3 has unwanted language tag fre, removing. \n',
     },
   },
+  {
+    input: {
+      file: (() => {
+        const file = _.cloneDeep(require('../sampleData/media/sampleH264_1.json'));
+        file.ffProbeData.streams = file.ffProbeData.streams.filter((s) => s.codec_type !== 'audio');
+        return file;
+      })(),
+      librarySettings: {},
+      inputs: {},
+      otherArguments: {},
+    },
+    output: {
+      processFile: false,
+      preset: '',
+      container: '.mp4',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: "☑File doesn't contain audio tracks which are unwanted or that require tagging.\n",
+    },
+  },
+  {
+    input: {
+      file: _.cloneDeep(require('../sampleData/media/sampleH264_1.json')),
+      librarySettings: {},
+      inputs: {
+        language: 'jpn',
+      },
+      otherArguments: {},
+    },
+    output: {
+      processFile: false,
+      preset: '',
+      container: '.mp4',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: '☒Audio stream 0:a:0 has unwanted language tag und, removing. \n'
+        + '☒Cancelling plugin otherwise all audio tracks would be removed. \n',
+    },
+  },
 ];
 
 void run(tests);
