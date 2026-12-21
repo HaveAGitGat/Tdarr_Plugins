@@ -1,5 +1,6 @@
 /* eslint max-len: 0 */
 const _ = require('lodash');
+// eslint-disable-next-line import/no-unresolved
 const axios = require('axios').default;
 const run = require('../helpers/run');
 
@@ -139,6 +140,32 @@ const tests = [
       FFmpegMode: true,
       reQueueAfter: false,
       infoLog: `${japaneseLog}Keeping languages: Japanese, French, English, undefined\n☒No audio tracks to be removed. \n`,
+    },
+  },
+  {
+    // An ell track matches gre, and a removed region tag (es-ES) is named in the log
+    input: {
+      file: sampleWith((streams) => {
+        // eslint-disable-next-line no-param-reassign
+        streams[4].tags.language = 'ell';
+        // eslint-disable-next-line no-param-reassign
+        streams[5].tags.language = 'es-ES';
+      }),
+      librarySettings: {},
+      inputs: {
+        ...radarrInputs('radarr-jpn:7878'),
+        user_langs: 'gre',
+      },
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: preset('-map -0:a:4 '),
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: false,
+      infoLog: `${japaneseLog}Keeping languages: Japanese, Greek (modern), English, undefined\n☑Removing tracks with languages: Spanish. \n\n`,
     },
   },
   {

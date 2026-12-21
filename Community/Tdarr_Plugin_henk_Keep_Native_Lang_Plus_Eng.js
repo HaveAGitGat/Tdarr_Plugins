@@ -117,36 +117,13 @@ const normalizeUrl = (url) => {
   return `http://${url}`;
 };
 
-// Map ISO 639-2/T codes and Norwegian variants to the codes alpha2ToAlpha3B() returns
-const langAliases = {
-  zho: 'chi',
-  fra: 'fre',
-  deu: 'ger',
-  nld: 'dut',
-  ces: 'cze',
-  slk: 'slo',
-  ron: 'rum',
-  fas: 'per',
-  sqi: 'alb',
-  hye: 'arm',
-  eus: 'baq',
-  mya: 'bur',
-  kat: 'geo',
-  isl: 'ice',
-  mkd: 'mac',
-  msa: 'may',
-  mri: 'mao',
-  bod: 'tib',
-  cym: 'wel',
-  nob: 'nor',
-  nno: 'nor',
-};
-
+// Converts a language tag such as en, en-US or fra to its ISO 639-2/B code (eng, fre)
 const normalizeLang = (languages, code) => {
   if (!code) return '';
   const base = String(code).trim().toLowerCase().split(/[-_]/)[0];
-  const alpha3 = base.length === 2 ? languages.alpha2ToAlpha3B(base) || base : base;
-  return langAliases[alpha3] || alpha3;
+  const alpha3 = languages.toAlpha3B(base) || base;
+  // Bokmål and Nynorsk count as Norwegian
+  return ['nob', 'nno'].includes(alpha3) ? 'nor' : alpha3;
 };
 
 const processStreams = (result, file, user_langs) => {
@@ -195,15 +172,13 @@ const processStreams = (result, file, user_langs) => {
         continue;
       }
       if (stream.tags.language) {
-        if (langs.includes(normalizeLang(languages, stream.tags.language))) {
+        const streamLang = normalizeLang(languages, stream.tags.language);
+        if (langs.includes(streamLang)) {
           tracks.keep.push(streamIndex);
         } else {
           tracks.remove.push(streamIndex);
           response.preset += `-map -0:a:${streamIndex} `;
-          tracks.remLangs += `${languages.getName(
-            stream.tags.language,
-            'en',
-          )}, `;
+          tracks.remLangs += `${languages.getName(streamLang, 'en')}, `;
         }
         streamIndex += 1;
       } else {
