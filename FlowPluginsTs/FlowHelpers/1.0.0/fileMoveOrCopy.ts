@@ -10,6 +10,14 @@ interface Imove {
     args:IpluginInputArgs,
   }
 
+interface IFileMoveOrCopy {
+    operation: 'move' | 'copy',
+    sourcePath: string,
+    destinationPath: string,
+    args: IpluginInputArgs,
+    requireSourceDeletion?: boolean,
+  }
+
 const getSizeBytes = async (fPath: string): Promise<number> => {
   let size = 0;
   try {
@@ -35,6 +43,35 @@ const compareOldNew = ({
   } else {
     args.jobLog(`After move/copy, destination file of size ${destinationSize} does match`
       + ` cache file of size ${sourceFileSize}`);
+  }
+};
+
+// fsync errors meaning the file system cannot sync, rather than that the data failed to write
+const syncNotSupportedCodes = ['EINVAL', 'ENOTSUP', 'ENOSYS'];
+
+// ncp resolves before the file is closed, and network shares can drop data still being written
+// if the process then exits, so flush it and report write errors instead of trusting the size
+const syncDestination = async (destinationPath: string, args: IpluginInputArgs): Promise<boolean> => {
+  let handle: fsp.FileHandle;
+  try {
+    handle = await fsp.open(destinationPath, 'r+');
+  } catch (err) {
+    args.jobLog(`Unable to open destination file to sync, skipping sync: ${JSON.stringify(err)}`);
+    return true;
+  }
+
+  try {
+    await handle.sync();
+    return true;
+  } catch (err) {
+    if (syncNotSupportedCodes.includes((err as NodeJS.ErrnoException).code || '')) {
+      args.jobLog(`Destination file sync not supported, skipping sync: ${JSON.stringify(err)}`);
+      return true;
+    }
+    args.jobLog(`File sync error: ${JSON.stringify(err)}`);
+    return false;
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 };
 
@@ -130,6 +167,10 @@ const tyNcp = async ({
       });
     });
 
+    if (!error) {
+      error = !await syncDestination(destinationPath, args);
+    }
+
     const destinationSize = await getSizeBytes(destinationPath);
     compareOldNew({
       sourceFileSize,
@@ -163,6 +204,10 @@ const tryNormalCopy = async ({
     args.jobLog(`File copy error: ${JSON.stringify(err)}`);
   }
 
+  if (!error) {
+    error = !await syncDestination(destinationPath, args);
+  }
+
   const destinationSize = await getSizeBytes(destinationPath);
   compareOldNew({
     sourceFileSize,
@@ -180,15 +225,21 @@ const tryNormalCopy = async ({
 const cleanSourceFile = async ({
   args,
   sourcePath,
+  requireSourceDeletion,
 }:{
     args:IpluginInputArgs,
     sourcePath: string,
-}) => {
+    requireSourceDeletion: boolean,
+}): Promise<void> => {
   try {
     args.jobLog(`Deleting source file ${sourcePath}`);
     await fsp.unlink(sourcePath);
   } catch (err) {
-    args.jobLog(`Failed to delete source file ${sourcePath}: ${JSON.stringify(err)}`);
+    const message = `Failed to delete source file ${sourcePath}: ${JSON.stringify(err)}`;
+    args.jobLog(message);
+    if (requireSourceDeletion) {
+      throw new Error(message);
+    }
   }
 };
 
@@ -197,16 +248,16 @@ const fileMoveOrCopy = async ({
   sourcePath,
   destinationPath,
   args,
-}: {
-    operation: 'move' | 'copy',
-    sourcePath: string,
-    destinationPath: string,
-    args: IpluginInputArgs,
-}):Promise<boolean> => {
+  requireSourceDeletion = false,
+}: IFileMoveOrCopy):Promise<boolean> => {
   args.jobLog('Calculating cache file size in bytes');
 
   const sourceFileSize = await getSizeBytes(sourcePath);
   args.jobLog(`${sourceFileSize}`);
+
+  if (sourceFileSize === 0) {
+    throw new Error(`Source file ${sourcePath} has size 0 or does not exist, aborting ${operation}`);
+  }
 
   if (operation === 'move') {
     const moved = await tryMove({
@@ -247,6 +298,7 @@ const fileMoveOrCopy = async ({
       await cleanSourceFile({
         args,
         sourcePath,
+        requireSourceDeletion,
       });
     }
 
@@ -265,6 +317,7 @@ const fileMoveOrCopy = async ({
       await cleanSourceFile({
         args,
         sourcePath,
+        requireSourceDeletion,
       });
     }
 

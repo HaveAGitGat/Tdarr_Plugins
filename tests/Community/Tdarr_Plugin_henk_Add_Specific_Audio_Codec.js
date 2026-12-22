@@ -80,6 +80,32 @@ const tests = [
       infoLog: '',
     },
   },
+  // 6 channel audio
+  ...[
+    { auto_adjust: 'true', bitrate: '768k' },
+    { auto_adjust: 'false', bitrate: '256k' },
+  ].map(({ auto_adjust, bitrate }) => ({
+    input: {
+      file: { ..._.cloneDeep(require('../sampleData/media/sampleH264_1.json')), container: 'mkv' },
+      librarySettings: {},
+      inputs: {
+        input_codecs: 'aac',
+        output_codec: 'eac3',
+        bitrate: '256',
+        auto_adjust,
+      },
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      preset: `, -c copy -map 0:v  -map 0:a:0? -c:a:0 copy  -map 0:a:0? -c:a:1 eac3 -b:a:1 ${bitrate} -metadata:s:a:1 title="" -metadata:s:a:1 copyright="henk_asac" -disposition:a:1 0 -map 0:s? `,
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: true,
+      infoLog: '',
+    },
+  })),
 ];
 
 void run(tests);

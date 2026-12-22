@@ -5,7 +5,7 @@ const details = () => ({
   Type: 'Audio',
   Operation: 'Transcode',
   Description: 'Re-encodes all audio tracks in a given codec to another given codec and keeps original.',
-  Version: '1.01',
+  Version: '1.02',
   Tags: 'post-processing,configurable',
 
   Inputs: [{
@@ -48,12 +48,16 @@ const details = () => ({
     tooltip: 'Specifies the (stereo) bitrate for the new audio codec in kb. Defaults to 128. Only numbers.',
   }, {
     name: 'auto_adjust',
-    type: 'string',
-    defaultValue: 'true',
+    type: 'boolean',
+    defaultValue: true,
     inputUI: {
-      type: 'text',
+      type: 'dropdown',
+      options: [
+        'true',
+        'false',
+      ],
     },
-    tooltip: '[true/false] Multi-channel audio requires a higher bitrate for the same quality, '
+    tooltip: 'Multi-channel audio requires a higher bitrate for the same quality, '
       + 'do you want the plugin to calculate this? (bitrate * (channels / 2))',
   }, {
     name: 'custom_bitrate_input',
