@@ -163,9 +163,19 @@ describe('checkHdr Plugin', () => {
       expect(result.outputNumber).toBe(1);
     });
 
-    it('should detect HDR with dvh11 codec tag', () => {
+    it('should detect HDR with dvh1 codec tag', () => {
       if (baseArgs.inputFileObj.ffProbeData.streams?.[0]) {
-        baseArgs.inputFileObj.ffProbeData.streams[0].codec_tag_string = 'dvh11';
+        baseArgs.inputFileObj.ffProbeData.streams[0].codec_tag_string = 'dvh1';
+      }
+
+      const result = plugin(baseArgs);
+
+      expect(result.outputNumber).toBe(1);
+    });
+
+    it('should detect HDR with dva1 codec tag', () => {
+      if (baseArgs.inputFileObj.ffProbeData.streams?.[0]) {
+        baseArgs.inputFileObj.ffProbeData.streams[0].codec_tag_string = 'dva1';
       }
 
       const result = plugin(baseArgs);
@@ -195,6 +205,19 @@ describe('checkHdr Plugin', () => {
       const result = plugin(baseArgs);
 
       expect(result.outputNumber).toBe(1);
+    });
+
+    it.each(['bt709', 'linear'])('should ignore stale Dolby Vision side data on a %s stream', (colorTransfer) => {
+      if (baseArgs.inputFileObj.ffProbeData.streams?.[0]) {
+        baseArgs.inputFileObj.ffProbeData.streams[0].color_transfer = colorTransfer;
+        baseArgs.inputFileObj.ffProbeData.streams[0].side_data_list = [
+          { side_data_type: 'DOVI configuration record', dv_profile: 8 },
+        ];
+      }
+
+      const result = plugin(baseArgs);
+
+      expect(result.outputNumber).toBe(2);
     });
 
     it('should ignore unrelated side data', () => {

@@ -3,6 +3,7 @@ import {
   IpluginInputArgs,
   IpluginOutputArgs,
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
+import { Istreams } from '../../../../FlowHelpers/1.0.0/interfaces/synced/IFileObject';
 
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 const details = (): IpluginDetails => ({
@@ -30,12 +31,24 @@ const details = (): IpluginDetails => ({
   ],
 });
 
-// PQ (smpte2084) and HLG (arib-std-b67) are both HDR transfer functions.
+// PQ and HLG
 const hdrTransfers = ['smpte2084', 'arib-std-b67'];
+const dvCodecTags = ['dvhe', 'dvh1', 'dvav', 'dva1', 'dav1'];
 
-// Dolby Vision codec tags only ever appear in MP4/MOV. Matroska signals
-// Dolby Vision through stream side data instead, handled separately below.
-const dvCodecTags = ['dvhe', 'dvav', 'dav1', 'dvh11'];
+const isHdrStream = (stream: Istreams): boolean => {
+  const isHdrTransfer = hdrTransfers.includes(stream.color_transfer);
+
+  // MKV files and MP4 files tagged hvc1/hev1 only signal Dolby Vision in side data. Some ffmpeg
+  // versions keep it when re-encoding to SDR, so ignore it if the stream has a non-HDR transfer.
+  const hasDvSideData = (isHdrTransfer || !stream.color_transfer)
+    && stream.side_data_list?.some((sideData: { dv_profile?: number }) => sideData.dv_profile !== undefined);
+
+  return stream.codec_type === 'video' && (
+    (isHdrTransfer && stream.color_primaries === 'bt2020')
+    || dvCodecTags.some((tag) => stream.codec_tag_string?.includes(tag))
+    || hasDvSideData
+  );
+};
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
@@ -46,28 +59,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   let isHdr = false;
 
   if (Array.isArray(args?.inputFileObj?.ffProbeData?.streams)) {
-    for (let i = 0; i < args.inputFileObj.ffProbeData.streams.length; i += 1) {
-      const stream = args.inputFileObj.ffProbeData.streams[i];
-
-      // color_range is deliberately not required: full range ('pc') HDR masters
-      // exist, and some muxes omit the field entirely. Neither makes a
-      // PQ/BT.2020 or HLG/BT.2020 stream any less HDR.
-      const hasHdrColours = hdrTransfers.includes(stream.color_transfer as string)
-        && stream.color_primaries === 'bt2020';
-
-      const hasDvCodecTag = dvCodecTags
-        .some((tag) => stream.codec_tag_string?.includes(tag));
-
-      // Matroska carries Dolby Vision as a DOVI configuration record in side
-      // data, where no Dolby Vision codec tag is present.
-      const hasDvSideData = Array.isArray(stream.side_data_list)
-        && stream.side_data_list
-          .some((sideData) => sideData?.dv_profile !== undefined);
-
-      if (stream.codec_type === 'video' && (hasHdrColours || hasDvCodecTag || hasDvSideData)) {
-        isHdr = true;
-      }
-    }
+    isHdr = args.inputFileObj.ffProbeData.streams.some(isHdrStream);
   } else {
     throw new Error('File has not stream data');
   }
