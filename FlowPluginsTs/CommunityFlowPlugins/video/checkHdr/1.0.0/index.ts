@@ -40,7 +40,8 @@ const isHdrStream = (stream: Istreams): boolean => {
 
   // MKV files and MP4 files tagged hvc1/hev1 only signal Dolby Vision in side data. Some ffmpeg
   // versions keep it when re-encoding to SDR, so ignore it if the stream has a non-HDR transfer.
-  const hasDvSideData = (isHdrTransfer || !stream.color_transfer)
+  // bt2020-10 is allowed because some Dolby Vision 8.4 (HLG) files use it.
+  const hasDvSideData = (isHdrTransfer || !stream.color_transfer || stream.color_transfer === 'bt2020-10')
     && stream.side_data_list?.some((sideData: { dv_profile?: number }) => sideData.dv_profile !== undefined);
 
   return stream.codec_type === 'video' && (

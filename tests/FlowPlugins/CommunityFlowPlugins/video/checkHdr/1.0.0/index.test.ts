@@ -207,6 +207,19 @@ describe('checkHdr Plugin', () => {
       expect(result.outputNumber).toBe(1);
     });
 
+    it('should detect Dolby Vision side data on a bt2020-10 stream', () => {
+      if (baseArgs.inputFileObj.ffProbeData.streams?.[0]) {
+        baseArgs.inputFileObj.ffProbeData.streams[0].color_transfer = 'bt2020-10';
+        baseArgs.inputFileObj.ffProbeData.streams[0].side_data_list = [
+          { side_data_type: 'DOVI configuration record', dv_profile: 8 },
+        ];
+      }
+
+      const result = plugin(baseArgs);
+
+      expect(result.outputNumber).toBe(1);
+    });
+
     it.each(['bt709', 'linear'])('should ignore stale Dolby Vision side data on a %s stream', (colorTransfer) => {
       if (baseArgs.inputFileObj.ffProbeData.streams?.[0]) {
         baseArgs.inputFileObj.ffProbeData.streams[0].color_transfer = colorTransfer;
