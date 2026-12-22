@@ -143,6 +143,28 @@ describe('ffmpegCommandAdaptiveOpusAudioTranscoder Plugin', () => {
     expect(args).toContain('-filter:{outputIndex}');
   });
 
+  it('should not transcode its own Opus output when a target is above the copy threshold', () => {
+    const opus = (channels: number, bitrate: number) => ({
+      codec_name: 'opus', channels, tags: { language: 'eng', BPS: String(bitrate * 1000) },
+    });
+    // 530 is a VBR stream slightly above its 512 target
+    [512, 530].forEach((bitrate) => {
+      expect(run(opus(6, bitrate), { surround51Bitrate: 512 })).toEqual([]);
+    });
+    expect(run(opus(8, 640), { surround71Bitrate: 640 })).toEqual([]);
+    expect(run(opus(8, 800), { surround51Bitrate: 800 })).toEqual([]);
+    expect(run(opus(2, 320), { losslessStereoBitrate: 320 })).toEqual([]);
+    expect(bitrateOf(run(opus(6, 640), { surround51Bitrate: 512 }))).toBe('512k');
+    expect(bitrateOf(run({ ...opus(6, 512), codec_name: 'aac' }, { surround51Bitrate: 512 }))).toBe('512k');
+  });
+
+  it('should use the 5.1 bitrate for 7 channels and keep all 7 channels', () => {
+    [undefined, '7.0', '6.1'].forEach((layout) => {
+      expect(bitrateOf(run({ codec_name: 'flac', channels: 7, channel_layout: layout }))).toBe('288k');
+    });
+    expect(run({ codec_name: 'flac', channels: 7, channel_layout: '7.0' })).toContain('aformat=channel_layouts=7.1');
+  });
+
   it('should remap to the smallest Vorbis layout that keeps every channel', () => {
     const filterOf = (channels: number, layout?: string): string => {
       const args = run({ codec_name: 'flac', channels, channel_layout: layout });

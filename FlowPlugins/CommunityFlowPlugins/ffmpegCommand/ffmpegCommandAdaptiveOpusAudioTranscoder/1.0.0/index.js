@@ -46,7 +46,7 @@ var groups = ['base', 'ac3', 'eac3', 'atmos'];
 var thresholdName = function (group, layout) { return "copyThreshold_".concat(group, "_").concat(layout); };
 var details = function () { return ({
     name: 'Adaptive Opus Audio Transcoder',
-    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen (Opus streams with unknown bitrate are\n  always copied so they are not re-encoded on later runs). Note that FFmpeg-muxed MKV files often lack audio bitrate\n  metadata unless track statistics tags are present.\n  Layouts: 5 to 7 channels (or 3 to 4 channel LFE layouts remapped to 5.1) uses the 5.1 settings, 8 or more uses the\n  7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
+    description: "\n  Decides per audio stream whether to copy it or transcode it to Opus, based on codec, channel layout and bitrate.\n  - Lossless streams (FLAC, ALAC, TrueHD, MLP, PCM) and DTS are transcoded to the target bitrate for their layout.\n  - Other streams are copied when their bitrate is at or below the copy threshold for their codec and layout,\n  otherwise they are transcoded.\n  - E-AC3/AC-4 Atmos streams can use their own, higher copy thresholds.\n  - Streams with an unknown bitrate are transcoded or copied, as chosen (Opus streams with unknown bitrate are\n  always copied so they are not re-encoded on later runs). Note that FFmpeg-muxed MKV files often lack audio bitrate\n  metadata unless track statistics tags are present.\n  Layouts: 5 to 7 channels (or 3 to 4 channel LFE layouts remapped to 5.1) use the 5.1 settings, 8 or more uses the\n  7.1 settings, everything else the stereo settings.\n  Bitrates are in kbps. Video and subtitle streams are not changed.\n  ",
     style: {
         borderColor: '#6efefc',
     },
@@ -218,7 +218,7 @@ var plugin = function (args) {
         var channels = parseInt(String(stream.channels || 2), 10);
         var remappedLayout = channels > 2 ? vorbisLayout(channels, String(stream.channel_layout || '')) : '';
         var layout = 'stereo';
-        if (channels >= 8 || remappedLayout === '7.1') {
+        if (channels >= 8) {
             layout = 'surround71';
         }
         else if (channels >= 5 || remappedLayout === '5.1' || remappedLayout === '6.1') {
@@ -257,6 +257,19 @@ var plugin = function (args) {
                 group = isAtmos && inputs.atmosThresholds === true ? 'atmos' : 'eac3';
             }
             var threshold = num(thresholdName(group, layout));
+            if (codec === 'opus') {
+                // Never transcode this plugin's own output again when a target bitrate is above the copy threshold.
+                // The 10% covers VBR streams that end up slightly above their target.
+                var targets = [num('surround51Bitrate')];
+                if (layout === 'stereo') {
+                    targets = [num('losslessStereoBitrate'), num('lossyStereoBitrate'), num('unknownStereoBitrate')];
+                }
+                else if (layout === 'surround71') {
+                    // 7 channels use the 5.1 bitrate, but can end up as 7.1
+                    targets = [num('surround71Bitrate'), num('surround51Bitrate')];
+                }
+                threshold = Math.max(threshold, Math.round(Math.max.apply(Math, targets) * 1.1));
+            }
             reason = "".concat(Math.round(bitrate / 1000), "kbps vs ").concat(threshold, "kbps ").concat(groupLabels[group], " ")
                 + "".concat(layoutLabels[layout], " threshold");
             if (bitrate / 1000 > threshold) {

@@ -51,7 +51,7 @@ const details = (): IpluginDetails => ({
   - Streams with an unknown bitrate are transcoded or copied, as chosen (Opus streams with unknown bitrate are
   always copied so they are not re-encoded on later runs). Note that FFmpeg-muxed MKV files often lack audio bitrate
   metadata unless track statistics tags are present.
-  Layouts: 5 to 7 channels (or 3 to 4 channel LFE layouts remapped to 5.1) uses the 5.1 settings, 8 or more uses the
+  Layouts: 5 to 7 channels (or 3 to 4 channel LFE layouts remapped to 5.1) use the 5.1 settings, 8 or more uses the
   7.1 settings, everything else the stereo settings.
   Bitrates are in kbps. Video and subtitle streams are not changed.
   `,
@@ -230,7 +230,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
     const channels = parseInt(String(stream.channels || 2), 10);
     const remappedLayout = channels > 2 ? vorbisLayout(channels, String(stream.channel_layout || '')) : '';
     let layout: Layout = 'stereo';
-    if (channels >= 8 || remappedLayout === '7.1') {
+    if (channels >= 8) {
       layout = 'surround71';
     } else if (channels >= 5 || remappedLayout === '5.1' || remappedLayout === '6.1') {
       layout = 'surround51';
@@ -263,7 +263,19 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
         const isAtmos = /atmos/i.test(JSON.stringify(stream));
         group = isAtmos && inputs.atmosThresholds === true ? 'atmos' : 'eac3';
       }
-      const threshold = num(thresholdName(group, layout));
+      let threshold = num(thresholdName(group, layout));
+      if (codec === 'opus') {
+        // Never transcode this plugin's own output again when a target bitrate is above the copy threshold.
+        // The 10% covers VBR streams that end up slightly above their target.
+        let targets = [num('surround51Bitrate')];
+        if (layout === 'stereo') {
+          targets = [num('losslessStereoBitrate'), num('lossyStereoBitrate'), num('unknownStereoBitrate')];
+        } else if (layout === 'surround71') {
+          // 7 channels use the 5.1 bitrate, but can end up as 7.1
+          targets = [num('surround71Bitrate'), num('surround51Bitrate')];
+        }
+        threshold = Math.max(threshold, Math.round(Math.max(...targets) * 1.1));
+      }
       reason = `${Math.round(bitrate / 1000)}kbps vs ${threshold}kbps ${groupLabels[group]} `
         + `${layoutLabels[layout]} threshold`;
       if (bitrate / 1000 > threshold) {
