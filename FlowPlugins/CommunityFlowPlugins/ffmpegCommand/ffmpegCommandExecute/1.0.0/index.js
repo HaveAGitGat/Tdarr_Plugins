@@ -9,8 +9,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 var __generator = (this && this.__generator) || function (thisArg, body) {
-    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
-    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g = Object.create((typeof Iterator === "function" ? Iterator : Object).prototype);
+    return g.next = verb(0), g["throw"] = verb(1), g["return"] = verb(2), typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
     function verb(n) { return function (v) { return step([n, v]); }; }
     function step(op) {
         if (f) throw new TypeError("Generator is already executing.");
@@ -48,6 +48,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.plugin = exports.details = void 0;
 var cliUtils_1 = require("../../../../FlowHelpers/1.0.0/cliUtils");
 var fileUtils_1 = require("../../../../FlowHelpers/1.0.0/fileUtils");
+var flowUtils_1 = require("../../../../FlowHelpers/1.0.0/interfaces/flowUtils");
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 var details = function () { return ({
     name: 'Execute',
@@ -94,6 +95,24 @@ var getOuputStreamTypeIndex = function (streams, stream) {
     }
     return index;
 };
+var hasCodecOutputArg = function (outputArgs) { return outputArgs.some(function (arg) { return (/^-(c|codec)(:|$)/.test(arg)
+    || /^-[vasd]codec(:|$)/.test(arg)); }); };
+var isCopyCompatibleOutputOption = function (arg) { return (arg === '-metadata'
+    || arg.startsWith('-metadata:')
+    || arg === '-disposition'
+    || arg.startsWith('-disposition:')); };
+var hasOnlyCopyCompatibleOutputArgs = function (outputArgs) {
+    for (var i = 0; i < outputArgs.length; i += 1) {
+        var arg = outputArgs[i];
+        if (!isCopyCompatibleOutputOption(arg)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+};
+var shouldAddCopyCodec = function (outputArgs) { return (outputArgs.length === 0
+    || (!hasCodecOutputArg(outputArgs) && hasOnlyCopyCompatibleOutputArgs(outputArgs))); };
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
     var lib, cliArgs, _a, shouldProcess, streams, inputArgs, _loop_1, i, idx, outputFilePath, spawnArgs, cli, res;
@@ -103,6 +122,7 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 lib = require('../../../../../methods/lib')();
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
+                (0, flowUtils_1.checkFfmpegCommandInit)(args);
                 cliArgs = [];
                 cliArgs.push('-y');
                 cliArgs.push('-i');
@@ -136,12 +156,10 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                         return arg;
                     });
                     cliArgs.push.apply(cliArgs, stream.mapArgs);
-                    if (stream.outputArgs.length === 0) {
+                    if (shouldAddCopyCodec(stream.outputArgs)) {
                         cliArgs.push("-c:".concat(getOuputStreamIndex(streams, stream)), 'copy');
                     }
-                    else {
-                        cliArgs.push.apply(cliArgs, stream.outputArgs);
-                    }
+                    cliArgs.push.apply(cliArgs, stream.outputArgs);
                     inputArgs.push.apply(inputArgs, stream.inputArgs);
                 };
                 for (i = 0; i < streams.length; i += 1) {
@@ -183,6 +201,7 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                     inputFileObj: args.inputFileObj,
                     logFullCliOutput: args.logFullCliOutput,
                     updateWorker: args.updateWorker,
+                    args: args,
                 });
                 return [4 /*yield*/, cli.runCli()];
             case 1:
@@ -192,6 +211,8 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                     throw new Error('FFmpeg failed');
                 }
                 args.logOutcome('tSuc');
+                // eslint-disable-next-line no-param-reassign
+                args.variables.ffmpegCommand.init = false;
                 return [2 /*return*/, {
                         outputFileObj: {
                             _id: outputFilePath,
