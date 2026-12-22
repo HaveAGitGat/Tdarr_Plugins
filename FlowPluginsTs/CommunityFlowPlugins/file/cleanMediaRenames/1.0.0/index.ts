@@ -312,7 +312,8 @@ const splitName = (fileName: string): InameParts => {
   return { title, tech, group };
 };
 
-const fillTemplate = (template: string, values: Record<string, string>): string => {
+// Characters some filesystems don't allow are left out, unless the current name already has them, "Title:sub"
+const fillTemplate = (template: string, values: Record<string, string>, currentName: string): string => {
   let out = template.replace(/\$\{(\w+)\}/g, (match, key) => (key in values ? values[key] : match));
   let previous = '';
   while (previous !== out) {
@@ -324,7 +325,7 @@ const fillTemplate = (template: string, values: Record<string, string>): string 
       .replace(/\s*-\s*([)\]}])/g, '$1')
       .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, '');
   }
-  return out.replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, ' ').trim();
+  return out.replace(/[<>:"/\\|?*]/g, (char) => (currentName.includes(char) ? char : '')).replace(/\s+/g, ' ').trim();
 };
 
 const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
@@ -481,7 +482,8 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   let year = '';
   let afterYear = '';
   const parenYear = name.match(/\((\d{4}(?:-\d{4})?)\)/);
-  const bareYearRe = /\s((?:19|20)\d{2})(?=\s|$)/g;
+  // Without parentheses only at the end or before an edition, so "Desert Run 2099 - S01E03 - Title" keeps its number
+  const bareYearRe = new RegExp(`\\s((?:19|20)\\d{2})(?=$|\\s+(?:${EDITION.source}|Extended$))`, 'gi');
   let bareYear: RegExpExecArray | null = null;
   let nextYear = bareYearRe.exec(name);
   while (nextYear) {
@@ -504,7 +506,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
 
   const templateUsesEdition = opts.template.includes('${edition}');
   let editionTag = '';
-  const postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=[([{]\s*)Extended(?=\s*[)\]}])/i);
+  const postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=^|[([{]\s*)Extended(?=$|\s*[)\]}])/i);
   if (postYearEdition) {
     editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
     if (templateUsesEdition) {
@@ -579,7 +581,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     videoCodec: videoCodecTag,
     audioCodec: audioTag,
     releaseGroup: parts.group || opts.unknownGroup,
-  }) + ext;
+  }, base) + ext;
 };
 
 const sniffEncoder = (filePath: string): string => {

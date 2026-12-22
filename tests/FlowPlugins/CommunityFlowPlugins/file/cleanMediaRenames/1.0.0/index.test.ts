@@ -187,6 +187,26 @@ describe('cleanMediaRenames buildCleanName', () => {
     })).toBe('Paper Moons Directors Cut (2023) (Bluray-1080p - GRPC).mkv');
   });
 
+  it('should only keep special characters that the current name already has', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    const name = 'Night Harbor S03E01 (Night Harbor:re) (Bluray-1080p H.264 - GRP).mkv';
+    expect(clean(name, streams)).toBe(name);
+    expect(clean('Movie (2020).mkv', streams, { template: '${title}: ${year}?', unknownGroup: '' }))
+      .toBe('Movie 2020.mkv');
+  });
+
+  it('should only take a year without parentheses at the end of the title or before an edition', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    [
+      'Desert Run 2099 - S01E03 - Ho, Ho, Folks (WEBDL-1080p H.264 - GRP).mkv',
+      'Class of 1999 II (1994) (Bluray-1080p H.264 - GRP).mkv',
+    ].forEach((name) => expect(clean(name, streams)).toBe(name));
+    expect(clean('Desert.Run.2049.2017.1080p.BluRay.x264-GRP.mkv', streams))
+      .toBe('Desert Run 2049 (2017) (Bluray-1080p H.264 - GRP).mkv');
+    expect(clean('Movie.2020.Extended.1080p.BluRay.x264-GRP.mkv', streams))
+      .toBe('Movie (2020) {Extended} (Bluray-1080p H.264 - GRP).mkv');
+  });
+
   it('should clean short dotted names', () => {
     const streams = [video(), audio('aac', 2, 'eng')];
     expect(clean('Show.Name.S01E02.mkv', streams)).toBe('Show Name S01E02 (1080p H.264 - UnknownGroup).mkv');

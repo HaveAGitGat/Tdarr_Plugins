@@ -303,7 +303,8 @@ var splitName = function (fileName) {
     }
     return { title: title, tech: tech, group: group };
 };
-var fillTemplate = function (template, values) {
+// Characters some filesystems don't allow are left out, unless the current name already has them, "Title:sub"
+var fillTemplate = function (template, values, currentName) {
     var out = template.replace(/\$\{(\w+)\}/g, function (match, key) { return (key in values ? values[key] : match); });
     var previous = '';
     while (previous !== out) {
@@ -315,7 +316,7 @@ var fillTemplate = function (template, values) {
             .replace(/\s*-\s*([)\]}])/g, '$1')
             .replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, '');
     }
-    return out.replace(/[<>:"/\\|?*]+/g, '').replace(/\s+/g, ' ').trim();
+    return out.replace(/[<>:"/\\|?*]/g, function (char) { return (currentName.includes(char) ? char : ''); }).replace(/\s+/g, ' ').trim();
 };
 var buildCleanName = function (fileObj, opts) {
     var fileNameOld = fileObj._id;
@@ -510,7 +511,8 @@ var buildCleanName = function (fileObj, opts) {
     var year = '';
     var afterYear = '';
     var parenYear = name.match(/\((\d{4}(?:-\d{4})?)\)/);
-    var bareYearRe = /\s((?:19|20)\d{2})(?=\s|$)/g;
+    // Without parentheses only at the end or before an edition, so "Desert Run 2099 - S01E03 - Title" keeps its number
+    var bareYearRe = new RegExp("\\s((?:19|20)\\d{2})(?=$|\\s+(?:".concat(EDITION.source, "|Extended$))"), 'gi');
     var bareYear = null;
     var nextYear = bareYearRe.exec(name);
     while (nextYear) {
@@ -532,7 +534,7 @@ var buildCleanName = function (fileObj, opts) {
     }
     var templateUsesEdition = opts.template.includes('${edition}');
     var editionTag = '';
-    var postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=[([{]\s*)Extended(?=\s*[)\]}])/i);
+    var postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=^|[([{]\s*)Extended(?=$|\s*[)\]}])/i);
     if (postYearEdition) {
         editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
         if (templateUsesEdition) {
@@ -609,7 +611,7 @@ var buildCleanName = function (fileObj, opts) {
         videoCodec: videoCodecTag,
         audioCodec: audioTag,
         releaseGroup: parts.group || opts.unknownGroup,
-    }) + ext;
+    }, base) + ext;
 };
 exports.buildCleanName = buildCleanName;
 var sniffEncoder = function (filePath) {
