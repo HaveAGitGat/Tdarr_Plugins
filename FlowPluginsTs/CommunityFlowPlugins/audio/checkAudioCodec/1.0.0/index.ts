@@ -7,7 +7,7 @@ import {
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 const details = ():IpluginDetails => ({
   name: 'Check Audio Codec',
-  description: 'Check if a file has a specific audio codec',
+  description: 'Check if a file has a specific audio codec.',
   style: {
     borderColor: 'orange',
   },
@@ -132,7 +132,10 @@ const plugin = (args:IpluginInputArgs):IpluginOutputArgs => {
 
   if (args.inputFileObj.ffProbeData.streams) {
     args.inputFileObj.ffProbeData.streams.forEach((stream, index) => {
-      if (stream.codec_type === 'audio' && stream.codec_name === args.inputs.codec) {
+      const codecMatches = stream.codec_name === args.inputs.codec
+        || (args.inputs.codec === 'wma' && stream.codec_name?.startsWith('wma'));
+
+      if (stream.codec_type === 'audio' && codecMatches) {
         if (!checkBitrate) {
           args.jobLog(`File has codec: ${args.inputs.codec}`);
           hasCodec = true;
