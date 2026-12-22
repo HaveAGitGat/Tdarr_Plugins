@@ -1,4 +1,5 @@
 "use strict";
+/* eslint-disable max-len */
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -57,7 +58,7 @@ var details = function () { return ({
             label: 'JS Code',
             name: 'code',
             type: 'string',
-            defaultValue: "\nmodule.exports = async (args) => {\n\n// do something here\n\n  return {\n    outputFileObj: args.inputFileObj,\n    outputNumber: 1,\n    variables: args.variables,\n  };\n}\n      ",
+            defaultValue: "\nmodule.exports = async (args) => {\n\n// see args object data here https://github.com/HaveAGitGat/Tdarr_Plugins/blob/master/FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces.ts\n// example setting flow variable: https://github.com/HaveAGitGat/Tdarr/issues/1147#issuecomment-2593348443\n// example reading ffmpeg metadata: https://github.com/HaveAGitGat/Tdarr_Plugins/issues/737#issuecomment-2581536112\n// example setting working file as previous working file: https://github.com/HaveAGitGat/Tdarr/issues/1106#issuecomment-2622177459\n\n// some example file data:\nconsole.log(args.inputFileObj._id)\nconsole.log(args.inputFileObj.file_size)\nconsole.log(args.inputFileObj.ffProbeData.streams[0].codec_name)\nconsole.log(args.inputFileObj.mediaInfo.track[0].BitRate)\n\n// access global variable:\nconsole.log(args.userVariables.global.test)\n// access library variable:\nconsole.log(args.userVariables.library.test)\n\n\n\n// do something here\n\n  return {\n    outputFileObj: args.inputFileObj,\n    outputNumber: 1,\n    variables: args.variables,\n  };\n}\n      ",
             inputUI: {
                 type: 'textarea',
                 style: {
@@ -89,7 +90,7 @@ var details = function () { return ({
 exports.details = details;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
-    var lib, code, outputFilePath, func, response;
+    var lib, code, pluginWorkDir, outputFilePath, func, response;
     return __generator(this, function (_a) {
         switch (_a.label) {
             case 0:
@@ -97,13 +98,21 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
                 code = String(args.inputs.code);
-                outputFilePath = "".concat((0, fileUtils_1.getPluginWorkDir)(args), "/script.js");
-                return [4 /*yield*/, fs_1.promises.writeFile(outputFilePath, code)];
+                pluginWorkDir = (0, fileUtils_1.getPluginWorkDir)(args);
+                // Stops Node searching parent folders for a package.json when loading script.js. On a UNC
+                // work dir that search reaches \\?\UNC\<server>\package.json, which Node 24.22.1 can't read.
+                return [4 /*yield*/, fs_1.promises.writeFile("".concat(pluginWorkDir, "/package.json"), '{}')];
             case 1:
+                // Stops Node searching parent folders for a package.json when loading script.js. On a UNC
+                // work dir that search reaches \\?\UNC\<server>\package.json, which Node 24.22.1 can't read.
+                _a.sent();
+                outputFilePath = "".concat(pluginWorkDir, "/script.js");
+                return [4 /*yield*/, fs_1.promises.writeFile(outputFilePath, code)];
+            case 2:
                 _a.sent();
                 func = require(outputFilePath);
                 return [4 /*yield*/, func(args)];
-            case 2:
+            case 3:
                 response = _a.sent();
                 return [2 /*return*/, response];
         }
