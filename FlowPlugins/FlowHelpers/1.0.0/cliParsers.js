@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.editreadyParser = exports.getHandBrakeFps = exports.getFFmpegVar = exports.getFFmpegPercentage = exports.ffmpegParser = exports.handbrakeParser = void 0;
+exports.nvenccParser = exports.editreadyParser = exports.getFpsFromSpeed = exports.getHandBrakeFps = exports.getFFmpegVar = exports.getFFmpegPercentage = exports.ffmpegParser = exports.handbrakeParser = void 0;
 var handbrakeParser = function (_a) {
     var str = _a.str, hbPass = _a.hbPass;
     if (typeof str !== 'string') {
@@ -95,8 +95,16 @@ var getFFmpegPercentage = function (_a) {
             perc = (frame);
         }
     }
-    else if (time > 0 && Duration > 0) {
-        perc = ((time / Duration) * 100);
+    // Switch to time-based progress when frame-based exceeds 100
+    // (e.g. filters like yadif=1 or nnedi that double the frame count) (#452),
+    // is unavailable, or is significantly below time-based (nb_frames from
+    // r_frame_rate doesn't match actual encoding fps) (#1236)
+    if (time > 0 && Duration > 0) {
+        var timePerc = ((time / Duration) * 100);
+        if (perc > 100 || perc === 0
+            || (timePerc <= 100 && perc < timePerc * 0.75)) {
+            perc = timePerc;
+        }
     }
     var percString = perc.toFixed(2);
     // eslint-disable-next-line no-restricted-globals
@@ -184,3 +192,62 @@ var editreadyParser = function (_a) {
     return percentage;
 };
 exports.editreadyParser = editreadyParser;
+// When FFmpeg 7 omits fps= for non-encoding tasks (remux, stream copy, etc.),
+// compute an effective FPS from speed= and the source video frame rate.
+// e.g. speed=931x with 23.976fps source => ~22321 effective fps
+var getFpsFromSpeed = function (_a) {
+    var str = _a.str, videoFrameRate = _a.videoFrameRate;
+    if (!videoFrameRate || videoFrameRate <= 0) {
+        return 0;
+    }
+    var speedStr = getFFmpegVar({
+        str: str,
+        variable: 'speed',
+    });
+    if (!speedStr) {
+        return 0;
+    }
+    // Remove trailing 'x' from speed value (e.g. "931x" -> "931", "1.46e+03x" -> "1.46e+03")
+    speedStr = speedStr.replace(/x$/i, '');
+    var speed = parseFloat(speedStr);
+    // eslint-disable-next-line no-restricted-globals
+    if (isNaN(speed) || speed <= 0) {
+        return 0;
+    }
+    return Math.round(speed * videoFrameRate);
+};
+exports.getFpsFromSpeed = getFpsFromSpeed;
+// NVEncC/QSVEncC/VCEEncC (rigaya) progress, e.g.
+// [12.3%] 1234/56789 frames: 45.67 fps, 3200 kbps, remain 0:08:13, est out size 1234.5MB
+// The percentage and /total are absent until the total frame count is known. Requiring
+// 'frames:' skips the banner ('24000/1001 fps') and final summary ('encoded N frames, ...').
+var nvenccParser = function (_a) {
+    var str = _a.str;
+    var out = { percentage: 0, fps: 0 };
+    if (typeof str !== 'string') {
+        return out;
+    }
+    var progressRegex = /(?:\[\s*([\d.]+)%\]\s*)?\d+(?:\/\d+)?\s+frames:\s+([\d.]+)\s+fps/g;
+    // A single data event can carry several \r-separated updates; keep the newest.
+    var last = null;
+    var match = progressRegex.exec(str);
+    while (match !== null) {
+        last = match;
+        match = progressRegex.exec(str);
+    }
+    if (last === null) {
+        return out;
+    }
+    var percentage = parseFloat(last[1]);
+    var fps = parseFloat(last[2]);
+    // Same precision as the ffmpeg path: 2dp percentage, whole-number fps.
+    // NaN > 0 is false, so unparseable values stay 0.
+    if (percentage > 0) {
+        out.percentage = parseFloat(Math.min(percentage, 100).toFixed(2));
+    }
+    if (fps > 0) {
+        out.fps = Math.round(fps);
+    }
+    return out;
+};
+exports.nvenccParser = nvenccParser;
