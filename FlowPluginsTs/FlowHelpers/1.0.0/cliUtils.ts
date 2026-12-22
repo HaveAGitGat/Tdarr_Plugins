@@ -1,6 +1,6 @@
 import fs from 'fs';
 import {
-  editreadyParser, ffmpegParser, getFpsFromSpeed, getHandBrakeFps, handbrakeParser,
+  editreadyParser, ffmpegParser, getFpsFromSpeed, getHandBrakeFps, handbrakeParser, nvenccParser,
 } from './cliParsers';
 import { Ilog, IpluginInputArgs, IupdateWorker } from './interfaces/interfaces';
 import { IFileObject, Istreams } from './interfaces/synced/IFileObject';
@@ -337,6 +337,21 @@ class CLI {
           percentage,
         });
       }
+    } else if (/nvencc|qsvencc|vceencc/i.test(this.config.cli)) {
+      const progress = nvenccParser({
+        str,
+      });
+      if (progress.fps > 0) {
+        this.config.updateWorker({
+          fps: progress.fps,
+        });
+      }
+      if (progress.percentage > 0) {
+        void this.updateETA(progress.percentage);
+        this.config.updateWorker({
+          percentage: progress.percentage,
+        });
+      }
     } else if (this.config.cli.toLowerCase().includes('editready')) {
       const percentage = editreadyParser({
         str,
@@ -422,7 +437,7 @@ class CLI {
           // eslint-disable-next-line no-console
           console.log(`Error executing binary: ${this.config.cli}`);
           this.config.jobLog(`Error executing binary: ${this.config.cli}`);
-          resolve(1);
+          resolve(-1);
         });
 
         // thread.stdout.pipe(process.stdout);
@@ -440,7 +455,7 @@ class CLI {
         // eslint-disable-next-line no-console
         console.log(`Error executing binary: ${this.config.cli}: ${err}`);
         this.config.jobLog(`Error executing binary: ${this.config.cli}: ${err}`);
-        resolve(1);
+        resolve(-1);
       }
     });
 
