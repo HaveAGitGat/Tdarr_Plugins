@@ -5,18 +5,13 @@ import {
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
 import { Istreams } from '../../../../FlowHelpers/1.0.0/interfaces/synced/IFileObject';
 
-/* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 const details = (): IpluginDetails => ({
   name: 'Check Dolby Vision',
-  description: `Check which Dolby Vision profile, if any, the file carries.
-  \\n\\n
-  Profile 5 has no HDR10 fallback (IPT colour space), so it is usually left alone or tone mapped.
+  description: `Check which Dolby Vision profile, if any, the file has.
+  Profile 5 has no HDR10 fallback, so it is usually left alone or tone mapped.
   Profile 7 is dual layer (base layer + enhancement layer), as found on UHD Blu-ray remuxes.
   Profile 8 is single layer with an HDR10, SDR or HLG compatible base layer.
-  \\n\\n
-  Reads the DOVI configuration record that FFprobe reports in stream side data, which covers
-  both MKV and MP4. Every video stream is checked, so profile 7 remuxes that carry the
-  enhancement layer and RPU in a separate video track are detected too.`,
+  All video streams are checked, as some profile 7 remuxes keep the enhancement layer in a separate stream.`,
   style: {
     borderColor: 'orange',
   },
@@ -53,32 +48,30 @@ const details = (): IpluginDetails => ({
 });
 
 interface IdoviRecord {
-  side_data_type?: string,
-  dv_profile?: number,
-  dv_level?: number,
-  rpu_present_flag?: number,
-  el_present_flag?: number,
-  bl_present_flag?: number,
-  dv_bl_signal_compatibility_id?: number,
+  dv_profile: number,
+  dv_level: number,
+  el_present_flag: number,
+  dv_bl_signal_compatibility_id: number,
 }
 
-// MP4/MOV sample entry codec tags for Dolby Vision (HEVC, AVC and AV1).
+const profileOutputs: Record<number, number> = { 5: 1, 7: 2, 8: 3 };
 const dvCodecTags = ['dvhe', 'dvh1', 'dvav', 'dva1', 'dav1'];
+// PQ, HLG and bt2020-10, which some profile 8.4 (HLG) files use
+const hdrTransfers = ['smpte2084', 'arib-std-b67', 'bt2020-10'];
 
-const getDoviRecord = (stream: Istreams): IdoviRecord | undefined => {
-  if (!Array.isArray(stream.side_data_list)) {
-    return undefined;
-  }
-  return stream.side_data_list.find(
-    (sideData: IdoviRecord) => sideData?.dv_profile !== undefined
-      || sideData?.side_data_type === 'DOVI configuration record',
-  );
-};
+// Some ffmpeg versions keep the record when re-encoding to SDR, so ignore it if the stream has a
+// non-HDR transfer, unless the base layer is meant to be SDR (compatibility id 2, e.g. profile 8.2).
+const getDoviRecord = (stream: Istreams): IdoviRecord | undefined => stream.side_data_list?.find(
+  (sideData: IdoviRecord) => sideData.dv_profile !== undefined && (
+    !stream.color_transfer
+    || hdrTransfers.includes(stream.color_transfer)
+    || sideData.dv_bl_signal_compatibility_id === 2
+  ),
+);
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   const lib = require('../../../../../methods/lib')();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
+  // eslint-disable-next-line no-param-reassign
   args.inputs = lib.loadDefaultValues(args.inputs, details);
 
   const streams = args.inputFileObj.ffProbeData?.streams;
@@ -86,52 +79,21 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
     throw new Error('File has no stream data');
   }
 
-  let record: IdoviRecord | undefined;
-  let recordStreamIndex = -1;
-  let hasDvCodecTag = false;
-
-  for (let i = 0; i < streams.length; i++) {
-    const stream = streams[i];
-    if (stream.codec_type === 'video') {
-      const streamRecord = getDoviRecord(stream);
-      if (streamRecord && !record) {
-        record = streamRecord;
-        recordStreamIndex = stream.index ?? i;
-      }
-      const codecTag = String(stream.codec_tag_string || '').toLowerCase();
-      if (dvCodecTags.includes(codecTag)) {
-        hasDvCodecTag = true;
-      }
-    }
-  }
-
-  if (!record && !hasDvCodecTag) {
-    args.jobLog('File does not have Dolby Vision');
-    return {
-      outputFileObj: args.inputFileObj,
-      outputNumber: 5,
-      variables: args.variables,
-    };
-  }
-
-  const profile = Number(record?.dv_profile);
-  let outputNumber = 4;
-  if (profile === 5) {
-    outputNumber = 1;
-  } else if (profile === 7) {
-    outputNumber = 2;
-  } else if (profile === 8) {
-    outputNumber = 3;
-  }
+  const videoStreams = streams.filter((stream) => stream.codec_type === 'video');
+  const recordStream = videoStreams.find(getDoviRecord);
+  const record = recordStream && getDoviRecord(recordStream);
+  let outputNumber = 5;
 
   if (record) {
-    args.jobLog(`File has Dolby Vision profile ${record.dv_profile ?? 'unknown'}`
-      + ` (level ${record.dv_level ?? 'unknown'}`
-      + `, compatibility id ${record.dv_bl_signal_compatibility_id ?? 'unknown'}`
-      + `, enhancement layer ${record.el_present_flag ? 'present' : 'absent'}`
-      + `) on stream ${recordStreamIndex}`);
+    outputNumber = profileOutputs[record.dv_profile] ?? 4;
+    args.jobLog(`File has Dolby Vision profile ${record.dv_profile} (level ${record.dv_level}`
+      + `, compatibility id ${record.dv_bl_signal_compatibility_id}`
+      + `, enhancement layer ${record.el_present_flag ? 'present' : 'absent'}) on stream ${recordStream?.index}`);
+  } else if (videoStreams.some((stream) => dvCodecTags.includes(stream.codec_tag_string))) {
+    outputNumber = 4;
+    args.jobLog('File has a Dolby Vision codec tag but no usable DOVI configuration record, profile unknown');
   } else {
-    args.jobLog('File has a Dolby Vision codec tag but no DOVI configuration record, profile unknown');
+    args.jobLog('File does not have Dolby Vision');
   }
 
   return {

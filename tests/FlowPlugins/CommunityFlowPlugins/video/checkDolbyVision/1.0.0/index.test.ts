@@ -37,6 +37,7 @@ describe('checkDolbyVision Plugin', () => {
       jobLog: jest.fn(),
     } as Partial<IpluginInputArgs> as IpluginInputArgs;
     [video] = baseArgs.inputFileObj.ffProbeData.streams as Istreams[];
+    video.color_transfer = 'smpte2084';
   });
 
   it('should route files without Dolby Vision to output 5 (H265 sample)', () => {
@@ -108,10 +109,21 @@ describe('checkDolbyVision Plugin', () => {
     expect(baseArgs.jobLog).toHaveBeenCalledWith(expect.stringContaining('profile unknown'));
   });
 
-  it('should route a DOVI record without a profile to output 4', () => {
-    video.side_data_list = [{ side_data_type: 'DOVI configuration record' }];
-    expect(plugin(baseArgs).outputNumber).toBe(4);
-    expect(baseArgs.jobLog).toHaveBeenCalledWith(expect.stringContaining('profile unknown'));
+  it.each([
+    ['5', undefined, 5, 0, 1],
+    ['8.2 (SDR base layer)', 'bt709', 8, 2, 3],
+    ['8.4 (HLG base layer)', 'arib-std-b67', 8, 4, 3],
+    ['8.4 (HLG base layer)', 'bt2020-10', 8, 4, 3],
+  ])('should detect profile %s with %s transfer', (_name, transfer, profile, compat, output) => {
+    video.color_transfer = transfer;
+    video.side_data_list = [doviRecord(profile, compat, 0)];
+    expect(plugin(baseArgs).outputNumber).toBe(output);
+  });
+
+  it.each([[5, 0], [7, 6], [8, 1]])('should ignore a stale profile %i record on an SDR stream', (profile, compat) => {
+    video.color_transfer = 'bt709';
+    video.side_data_list = [doviRecord(profile, compat, 0)];
+    expect(plugin(baseArgs).outputNumber).toBe(5);
   });
 
   it('should prefer the DOVI record over the codec tag', () => {
