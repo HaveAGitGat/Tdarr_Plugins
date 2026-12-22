@@ -40,7 +40,7 @@ exports.plugin = exports.details = void 0;
 var child_process_1 = require("child_process");
 var details = function () { return ({
     name: 'Check HDR Video',
-    description: "\n  Checks the HDR format of a video file and routes by type:\n  Output 1: Dolby Vision (Matroska DOVI side data or MP4/MOV dvhe/dvav/dav1/dvh1 codec tags).\n  Output 2: HDR10+ (container side data or optional ffprobe frame check for SMPTE 2094-40 dynamic metadata).\n  Output 3: Other HDR (HDR10 / PQ smpte2084 or HLG arib-std-b67).\n  Output 4: SDR (not HDR).\n  Dual-layer Dolby Vision + HDR10+ files route to Output 1 (Dolby Vision).\n  ",
+    description: "\n  Checks the HDR format of a video file and routes by type:\n  Output 1: Dolby Vision (Matroska DOVI side data or MP4/MOV dvhe/dvh1/dvav/dva1/dav1 codec tags).\n  Output 2: HDR10+ (container side data or optional ffprobe frame check for SMPTE 2094-40 dynamic metadata).\n  Output 3: Other HDR (HDR10 / PQ smpte2084 or HLG arib-std-b67).\n  Output 4: SDR (not HDR).\n  Dual-layer Dolby Vision + HDR10+ files route to Output 1 (Dolby Vision).\n  ",
     style: {
         borderColor: 'orange',
     },
@@ -78,7 +78,7 @@ var details = function () { return ({
                     sets: [{ logic: 'AND', inputs: [{ name: 'probeHdr10Plus', value: 'true', condition: '===' }] }],
                 },
             },
-            tooltip: "What to do if the ffprobe frame check fails or times out.\n      \\notherHdr - route to Output 3 (Other HDR)\n      \\nhdr10plus - route to Output 2 (HDR10+) to avoid accidentally stripping dynamic metadata\n      \\nfail - throw an error and fail the flow",
+            tooltip: "What to do if the ffprobe frame check fails, times out or returns no readable frames.\n      \\notherHdr - route to Output 3 (Other HDR)\n      \\nhdr10plus - route to Output 2 (HDR10+) to avoid accidentally stripping dynamic metadata\n      \\nfail - throw an error and fail the flow",
         },
     ],
     outputs: [
@@ -128,8 +128,17 @@ var ffprobeCandidates = function (ffmpegPath) {
     candidates.push('ffprobe');
     return candidates;
 };
+var countFrames = function (stdout) {
+    try {
+        var frames_1 = JSON.parse(stdout).frames;
+        return Array.isArray(frames_1) ? frames_1.length : 0;
+    }
+    catch (err) {
+        return 0;
+    }
+};
 var probeHdr10Plus = function (args, filePath, videoIdx) { return __awaiter(void 0, void 0, void 0, function () {
-    var cliArgs, candidates, _i, candidates_1, bin, res, detail;
+    var cliArgs, candidates, _i, candidates_1, bin, res, reason, detail;
     return __generator(this, function (_a) {
         switch (_a.label) {
             case 0:
@@ -153,6 +162,11 @@ var probeHdr10Plus = function (args, filePath, videoIdx) { return __awaiter(void
             case 2:
                 res = _a.sent();
                 if (res.ok) {
+                    if (countFrames(res.stdout) === 0) {
+                        reason = res.stderr.trim() || 'no error output';
+                        args.jobLog("HDR10+ ffprobe check using \"".concat(bin, "\" returned no readable frames: ").concat(reason, "\n"));
+                        return [2 /*return*/, null];
+                    }
                     return [2 /*return*/, /SMPTE ?2094-40/i.test(res.stdout)];
                 }
                 detail = (res.stderr || res.errMsg || 'unknown error').trim();
@@ -171,14 +185,19 @@ var probeHdr10Plus = function (args, filePath, videoIdx) { return __awaiter(void
         }
     });
 }); };
+var dvCodecTags = ['dvhe', 'dvh1', 'dvav', 'dva1', 'dav1'];
+var dvTransfers = ['smpte2084', 'arib-std-b67', 'bt2020-10'];
+// Same rules as Check Dolby Vision: some ffmpeg versions keep the Dolby Vision record when re-encoding to SDR,
+// so ignore it on a non-HDR transfer unless the base layer is meant to be SDR (compatibility id 2).
 var isDolbyVision = function (stream) {
     var tag = String(stream.codec_tag_string || '').toLowerCase();
-    if (tag.includes('dvhe') || tag.includes('dvav') || tag.includes('dav1') || tag.includes('dvh1')) {
+    if (dvCodecTags.some(function (dvTag) { return tag.includes(dvTag); })) {
         return true;
     }
     var sideData = Array.isArray(stream.side_data_list) ? stream.side_data_list : [];
-    return sideData.some(function (sd) { return sd.dv_profile !== undefined
-        || /dovi|dolby vision/i.test(String(sd.side_data_type || '')); });
+    return sideData.some(function (sd) { return sd.dv_profile !== undefined && (!stream.color_transfer
+        || dvTransfers.includes(stream.color_transfer)
+        || sd.dv_bl_signal_compatibility_id === 2); });
 };
 var hasHdr10PlusSideData = function (stream) {
     var sideData = Array.isArray(stream.side_data_list) ? stream.side_data_list : [];
@@ -199,7 +218,7 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
                 streams = (_b = (_a = args === null || args === void 0 ? void 0 : args.inputFileObj) === null || _a === void 0 ? void 0 : _a.ffProbeData) === null || _b === void 0 ? void 0 : _b.streams;
                 if (!Array.isArray(streams)) {
-                    throw new Error('File has not stream data');
+                    throw new Error('File has no stream data');
                 }
                 videoStreams = streams.filter(function (s) { return s.codec_type === 'video'; });
                 mainVideos = videoStreams
