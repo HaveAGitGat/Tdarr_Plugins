@@ -1,20 +1,14 @@
+import isHdrStream from '../../../../FlowHelpers/1.0.0/hdrUtils';
 import {
   IpluginDetails,
   IpluginInputArgs,
   IpluginOutputArgs,
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
 
-const tiersHint = 'Comma separated Mbps thresholds for 4K, 1080p, 720p and SD.';
-
 const details = (): IpluginDetails => ({
   name: 'Check Bitrate By Resolution',
-  description: `
-  Checks whether a file's bitrate is at or above a resolution-specific threshold (4K, 1080p, 720p, SD).
-  Output 1: bitrate is at or above the threshold for the file's resolution.
-  Output 2: bitrate is below the threshold.
-  Codec-neutral: chain with Check Video Codec, Check HDR Video or Check 10 Bit Video to build transcode filters
-  without duplicating Check Overall Bitrate nodes for every resolution.
-  `,
+  description: `Check if bitrate is at or above the threshold for the file's resolution (4K, 1080p, 720p or SD).
+  1440p uses the 1080p threshold. DCI 4K and 8K use the 4K threshold.`,
   style: {
     borderColor: 'orange',
   },
@@ -26,14 +20,14 @@ const details = (): IpluginDetails => ({
   icon: 'faQuestion',
   inputs: [
     {
-      label: 'Bitrate Thresholds (Mbps)',
+      label: 'Thresholds (Mbps)',
       name: 'thresholds',
       type: 'string',
       defaultValue: '20,10,4,2',
       inputUI: {
         type: 'text',
       },
-      tooltip: `Files at or above this bitrate route to output 1. ${tiersHint}`,
+      tooltip: 'Specify the 4K,1080p,720p,SD thresholds in Mbps using a comma separated list e.g. 20,10,4,2',
     },
     {
       label: 'Separate HDR Thresholds',
@@ -43,10 +37,10 @@ const details = (): IpluginDetails => ({
       inputUI: {
         type: 'switch',
       },
-      tooltip: 'Use higher thresholds for HDR video (PQ, HLG or Dolby Vision) instead of the main thresholds.',
+      tooltip: 'Specify whether to use separate thresholds for HDR files (PQ, HLG or Dolby Vision)',
     },
     {
-      label: 'HDR Bitrate Thresholds (Mbps)',
+      label: 'HDR Thresholds (Mbps)',
       name: 'hdrThresholds',
       type: 'string',
       defaultValue: '25,12,4,2',
@@ -54,10 +48,21 @@ const details = (): IpluginDetails => ({
         type: 'text',
         displayConditions: {
           logic: 'AND',
-          sets: [{ logic: 'AND', inputs: [{ name: 'separateHdrThresholds', value: 'true', condition: '===' }] }],
+          sets: [
+            {
+              logic: 'AND',
+              inputs: [
+                {
+                  name: 'separateHdrThresholds',
+                  value: 'true',
+                  condition: '===',
+                },
+              ],
+            },
+          ],
         },
       },
-      tooltip: `Thresholds for HDR files when Separate HDR Thresholds is enabled. ${tiersHint}`,
+      tooltip: 'Specify the HDR 4K,1080p,720p,SD thresholds in Mbps using a comma separated list e.g. 25,12,4,2',
     },
     {
       label: 'Bitrate Source',
@@ -71,9 +76,9 @@ const details = (): IpluginDetails => ({
           'video',
         ],
       },
-      tooltip: `Which bitrate to compare against the threshold.
-      \\noverall - overall file bitrate (bit_rate)
-      \\nvideo - video stream bitrate (or Matroska BPS tag), falling back to overall file bitrate when missing`,
+      tooltip: `Specify which bitrate to check.
+      \\noverall - overall file bitrate
+      \\nvideo - video stream bitrate, or overall file bitrate if it is not known`,
     },
   ],
   outputs: [
@@ -83,86 +88,70 @@ const details = (): IpluginDetails => ({
     },
     {
       number: 2,
-      tooltip: 'Bitrate is below threshold',
+      tooltip: 'Bitrate is below threshold, or file has no video',
     },
   ],
 });
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Stream = Record<string, any>;
+// In the same order as the thresholds
+const tiers = [
+  { resolutions: ['4KUHD', 'DCI4K', '8KUHD'], minHeight: 2160 },
+  { resolutions: ['1080p', '1440p'], minHeight: 1080 },
+  { resolutions: ['720p'], minHeight: 720 },
+  { resolutions: ['480p', '576p'], minHeight: 0 },
+];
 
-const parseTiers = (value: unknown): number[] => {
-  const parts = String(value || '').split(',').map((v) => parseFloat(v.trim()));
-  return [0, 1, 2, 3].map((i) => (Number.isFinite(parts[i]) ? parts[i] : 0));
+const getThreshold = (thresholdList: string, resolution: string, height = 0): number => {
+  const thresholds = thresholdList.split(',').map((row) => parseFloat(row));
+  if (thresholds.length !== tiers.length || thresholds.some((row) => Number.isNaN(row))) {
+    throw new Error(`Thresholds must be ${tiers.length} comma separated numbers, got: ${thresholdList}`);
+  }
+
+  const tierIndex = tiers.findIndex((tier) => tier.resolutions.includes(resolution));
+  // Sizes Tdarr classes as 'Other', such as 8192x8192, are matched by height
+  return thresholds[tierIndex === -1 ? tiers.findIndex((tier) => height >= tier.minHeight) : tierIndex];
 };
 
-const tierIndex = (resolution: string, height: number): number => {
-  if (resolution === '4KUHD' || resolution === 'DCI4K' || resolution === '8KUHD') return 0;
-  if (resolution === '1080p' || resolution === '1440p') return 1;
-  if (resolution === '720p') return 2;
-  if (resolution === '480p' || resolution === '576p') return 3;
-  if (height >= 2160) return 0;
-  if (height >= 1080) return 1;
-  if (height >= 720) return 2;
-  return 3;
-};
+const getBitrate = ({ inputs, inputFileObj }: IpluginInputArgs): number => {
+  const overallBitrate = inputFileObj.bit_rate;
+  if (inputs.source === 'overall') {
+    return overallBitrate;
+  }
 
-const isHdrStream = (video: Stream): boolean => {
-  const transfer = String(video.color_transfer || '').toLowerCase();
-  if (transfer === 'smpte2084' || transfer === 'arib-std-b67') return true;
-  const tag = String(video.codec_tag_string || '').toLowerCase();
-  if (tag.includes('dvhe') || tag.includes('dvav') || tag.includes('dav1') || tag.includes('dvh1')) return true;
-  const sideData: Stream[] = Array.isArray(video.side_data_list) ? video.side_data_list : [];
-  return sideData.some((sd) => sd.dv_profile !== undefined
-    || /dovi|dolby|hdr10\+/i.test(String(sd.side_data_type || '')));
-};
-
-const videoStreamBitrate = (video: Stream): number => {
-  const tags = (video.tags || {}) as Record<string, unknown>;
-  const bpsTags = Object.keys(tags)
-    .filter((key) => /^bps(-|$)/i.test(key))
-    .map((key) => tags[key]);
-  const candidates = [video.bit_rate, tags.BPS, tags['BPS-eng'], ...bpsTags];
-  const found = candidates
-    .map((v) => parseInt(String(v || 0), 10))
-    .find((v) => Number.isFinite(v) && v > 0);
-  return found || 0;
+  const videoTrack = inputFileObj.mediaInfo?.track?.find((track) => track['@type'].toLowerCase() === 'video');
+  // ffmpeg keeps the source's MKV bitrate tags when re-encoding, so a video bitrate above overall is out of date
+  return Math.min(Number(videoTrack?.BitRate) || overallBitrate, overallBitrate);
 };
 
 const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   const lib = require('../../../../../methods/lib')();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
+  // eslint-disable-next-line no-param-reassign
   args.inputs = lib.loadDefaultValues(args.inputs, details);
 
-  const file = args.inputFileObj as unknown as Stream;
-  const rawStreams = (file.ffProbeData && file.ffProbeData.streams) || [];
-  const streams: Stream[] = Array.isArray(rawStreams) ? rawStreams : Object.values(rawStreams);
-  const video = streams.find(
-    (s) => s.codec_type === 'video' && !['mjpeg', 'png'].includes(String(s.codec_name || '').toLowerCase()),
+  const { ffProbeData, video_resolution: resolution } = args.inputFileObj;
+  const videoStream = ffProbeData.streams?.find(
+    (stream) => stream.codec_type === 'video' && Number(stream.disposition?.attached_pic) !== 1,
   );
+  let outputNumber = 2;
 
-  if (!video) {
-    args.jobLog('No video stream found, routing to below threshold.\n');
-    return { outputFileObj: args.inputFileObj, outputNumber: 2, variables: args.variables };
+  if (videoStream) {
+    const useHdr = args.inputs.separateHdrThresholds && isHdrStream(videoStream);
+    const threshold = getThreshold(
+      String(useHdr ? args.inputs.hdrThresholds : args.inputs.thresholds),
+      resolution,
+      videoStream.height,
+    );
+    const bitrate = getBitrate(args) / 1000000;
+
+    args.jobLog(`Bitrate is ${bitrate} Mbps, ${resolution}${useHdr ? ' HDR' : ''} threshold is ${threshold} Mbps`);
+    outputNumber = bitrate >= threshold ? 1 : 2;
+  } else {
+    args.jobLog('File has no video stream');
   }
 
-  const tierNames = ['4K', '1080p', '720p', 'SD'];
-  const tier = tierIndex(String(file.video_resolution || ''), Number(video.height) || 0);
-  const useHdr = args.inputs.separateHdrThresholds === true && isHdrStream(video);
-  const threshold = parseTiers(useHdr ? args.inputs.hdrThresholds : args.inputs.thresholds)[tier];
-
-  const overallBps = Number(file.bit_rate || 0);
-  const bps = args.inputs.source === 'video' ? (videoStreamBitrate(video) || overallBps) : overallBps;
-  const bitrateMbps = bps / 1000 / 1000;
-
-  args.jobLog(
-    `${tierNames[tier]} (${useHdr ? 'HDR' : 'SDR'}): ${bitrateMbps.toFixed(2)} Mbps vs ${threshold} Mbps threshold\n`,
-  );
-
-  const above = bitrateMbps >= threshold;
   return {
     outputFileObj: args.inputFileObj,
-    outputNumber: above ? 1 : 2,
+    outputNumber,
     variables: args.variables,
   };
 };
