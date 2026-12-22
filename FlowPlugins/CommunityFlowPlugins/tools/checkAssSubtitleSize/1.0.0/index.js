@@ -1,4 +1,15 @@
 "use strict";
+var __assign = (this && this.__assign) || function () {
+    __assign = Object.assign || function(t) {
+        for (var s, i = 1, n = arguments.length; i < n; i++) {
+            s = arguments[i];
+            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
+                t[p] = s[p];
+        }
+        return t;
+    };
+    return __assign.apply(this, arguments);
+};
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -56,7 +67,7 @@ var path_1 = __importDefault(require("path"));
 var cliUtils_1 = require("../../../../FlowHelpers/1.0.0/cliUtils");
 var details = function () { return ({
     name: 'Check ASS Subtitle Size',
-    description: "\n  Measures the dialogue font size of ASS/SSA subtitle tracks as a share of the script canvas height.\n  Output 1: at least one measured track is below the small threshold.\n  Output 2: all measured tracks are at or above the threshold, or no matching ASS/SSA tracks were found.\n  Stores the results in flow variables (assSubtitleRatio and assSubtitleSmall) so downstream plugins can use them.\n  Optionally writes TDARR_SUB_RATIO and TDARR_SUB_SMALL tags to MKV files while preserving existing tags.\n  The subtitles themselves are not modified.\n  ",
+    description: "\n  Measures the dialogue font size of ASS/SSA subtitle tracks as a share of the script canvas height.\n  Output 1: at least one measured track is below the small threshold.\n  Output 2: all measured tracks are at or above the threshold, or there was no ASS/SSA track that could be measured.\n  Stores the results in flow variables (assSubtitleRatio and assSubtitleSmall) so downstream plugins can use them.\n  Optionally writes TDARR_SUB_RATIO and TDARR_SUB_SMALL tags to MKV files, in place, while preserving existing tags.\n  The subtitles themselves are not modified.\n  ",
     style: {
         borderColor: 'orange',
     },
@@ -95,7 +106,7 @@ var details = function () { return ({
             inputUI: {
                 type: 'switch',
             },
-            tooltip: "Also store TDARR_SUB_RATIO and TDARR_SUB_SMALL in MKV global tags (MKV only).\n      Reads existing XML tags with mkvextract first so existing target levels and tags are preserved;\n      skips writing if mkvextract is unavailable.",
+            tooltip: "Also store TDARR_SUB_RATIO and TDARR_SUB_SMALL in the global tags of the current file,\n      in place (MKV only).\n      Reads existing XML tags with mkvextract first so existing target levels and tags are preserved;\n      skips writing if mkvextract is unavailable.",
         },
     ],
     outputs: [
@@ -194,10 +205,13 @@ var mergeTagXml = function (existingXml, ratioVal, smallVal) {
         return '<?xml version="1.0" encoding="UTF-8"?>\n'
             + "<!DOCTYPE Tags SYSTEM \"matroskatags.dtd\">\n<Tags>\n".concat(newTag, "</Tags>\n");
     }
-    // Strip only previous TDARR_SUB_RATIO / TDARR_SUB_SMALL entries and any Tag block left with no Simples.
+    // Drop the tags of single tracks: "--tags global:" leaves those in the file alone, and mkvpropedit doesn't write the
+    // global tags correctly when they are in the XML. Then strip previous TDARR_SUB_RATIO / TDARR_SUB_SMALL entries and
+    // any Tag block left with no Simples.
     var cleaned = existingXml
+        .replace(/<Tag>[\s\S]*?<\/Tag>\s*/gi, function (tag) { return (/<Track(?:UID|Number)>/i.test(tag) ? '' : tag); })
         .replace(/<Simple>\s*<Name>TDARR_SUB_(?:RATIO|SMALL)<\/Name>[\s\S]*?<\/Simple>\s*/gi, '')
-        .replace(/<Tag>\s*(?:<Targets>[\s\S]*?<\/Targets>\s*)?<\/Tag>\s*/gi, '');
+        .replace(/<Tag>\s*(?:<Targets\s*\/>\s*|<Targets>[\s\S]*?<\/Targets>\s*)?<\/Tag>\s*/gi, '');
     return cleaned.replace(/<\/Tags>/i, "".concat(newTag, "</Tags>"));
 };
 exports.mergeTagXml = mergeTagXml;
@@ -285,6 +299,10 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 lib = require('../../../../../methods/lib')();
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
+                // eslint-disable-next-line no-param-reassign
+                args.variables.user = __assign(__assign({}, args.variables.user), { 
+                    // cleared first so a flow loop never sees the values of an earlier pass
+                    assSubtitleRatio: '', assSubtitleSmall: '' });
                 filePath = args.inputFileObj._id;
                 fileObj = args.inputFileObj;
                 rawStreams = (fileObj.ffProbeData && fileObj.ffProbeData.streams) || [];
@@ -359,8 +377,6 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 }
                 ratioStr = results.join('; ');
                 smallStr = small.join('; ');
-                // eslint-disable-next-line no-param-reassign
-                args.variables.user = args.variables.user || {};
                 // eslint-disable-next-line no-param-reassign
                 args.variables.user.assSubtitleRatio = ratioStr;
                 // eslint-disable-next-line no-param-reassign

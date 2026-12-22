@@ -91,6 +91,31 @@ describe('checkAssSubtitleSize mergeTagXml', () => {
   });
 });
 
+describe('checkAssSubtitleSize mergeTagXml with track tags', () => {
+  const trackTag = '<Tag><Targets><TrackUID>123</TrackUID></Targets>'
+    + '<Simple><Name>BPS</Name><String>1000</String></Simple></Tag>';
+  const existing = '<Tags>'
+    + '<Tag><Targets /><Simple><Name>FOO</Name><String>bar</String></Simple></Tag>'
+    + `${trackTag}`
+    + '<Tag><Simple><Name>COVER</Name><Binary format="hex">0a0b</Binary></Simple></Tag>'
+    + `${trackTag}</Tags>`;
+
+  it('should leave out the tags of single tracks and keep global and binary tags', () => {
+    const merged = mergeTagXml(existing, 'new', '');
+    expect(merged).not.toContain('TrackUID');
+    expect(merged).not.toContain('<Name>BPS</Name>');
+    expect(merged).toContain('<String>bar</String>');
+    expect(merged).toContain('<Binary format="hex">0a0b</Binary>');
+  });
+
+  it('should give the same result when it runs again', () => {
+    const once = mergeTagXml(existing, 'new', 'new');
+    // mkvextract writes an empty Targets element
+    const twice = mergeTagXml(once.replace(/<Tag>\n/, '<Tag>\n<Targets />\n'), 'new', 'new');
+    expect(twice.replace(/\s+/g, '')).toBe(once.replace(/\s+/g, ''));
+  });
+});
+
 describe('checkAssSubtitleSize plugin', () => {
   let workDir = '';
 
@@ -192,6 +217,21 @@ describe('checkAssSubtitleSize plugin', () => {
 
     expect(res.outputNumber).toBe(2);
     expect(cliConfigs).toHaveLength(0);
+  });
+
+  it('should clear the flow variables of an earlier pass when nothing could be measured', async () => {
+    mockRunCli.mockResolvedValue({ cliExitCode: 1 });
+    const stale = { assSubtitleRatio: 'old', assSubtitleSmall: 'old', other: 'keep' };
+    const results = await Promise.all(['subrip', 'ass'].map((codec) => {
+      const args = makeArgs([{ index: 1, codec_type: 'subtitle', codec_name: codec }]);
+      args.variables.user = { ...stale };
+      return plugin(args);
+    }));
+
+    results.forEach((res) => {
+      expect(res.outputNumber).toBe(2);
+      expect(res.variables.user).toEqual({ assSubtitleRatio: '', assSubtitleSmall: '', other: 'keep' });
+    });
   });
 
   it('should write merged tags via workDir when writeTags is enabled', async () => {
