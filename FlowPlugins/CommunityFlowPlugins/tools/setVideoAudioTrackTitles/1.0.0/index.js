@@ -288,6 +288,10 @@ var undot = function (name) { return name
     .replace(/@@/g, '.')
     .replace(/\s+/g, ' ')
     .trim(); };
+var hasTechWord = function (text) { return new RegExp("(?:^|[^A-Za-z0-9])(?:".concat(TECH_WORDS, ")(?![A-Za-z0-9])"), 'i')
+    .test(text); };
+// "Show.Name.S01E02" and "Alien.1979.1080p" have few dots, but an episode code or a tech word gives them away
+var isDotted = function (name) { return !/\s/.test(name) && /[._]/.test(name) && ((name.match(/[._]/g) || []).length >= 3 || /S\d{2}E\d{2}/i.test(name) || hasTechWord(name)); };
 var isGroup = function (group) { return group.length >= 2 && !isTechWord(group) && !/^sonarr$/i.test(group); };
 var buildVideoTitleValues = function (fileName, videoBps, options) {
     if (options === void 0) { options = {}; }
@@ -300,16 +304,15 @@ var buildVideoTitleValues = function (fileName, videoBps, options) {
             releaseGroup = leading[1].trim();
         name = name.slice(leading[0].length);
     }
-    if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3)
+    if (isDotted(name))
         name = undot(name);
     // Split the name into the title and the technical part. The technical part starts at the first bracket with a tech
     // word in it, "(WEBDL-1080p H.264 - GROUP)", or else everything from the first tech word, "1080p WEB-DL x264-GROUP".
     var techStart = -1;
     var bracketRe = /[([][^()[\]]*[)\]]/g;
-    var hasTechWord = new RegExp("(?:^|[^A-Za-z0-9])(?:".concat(TECH_WORDS, ")(?![A-Za-z0-9])"), 'i');
     var bracket = bracketRe.exec(name);
     while (bracket) {
-        if (techStart === -1 && hasTechWord.test(bracket[0]))
+        if (techStart === -1 && hasTechWord(bracket[0]))
             techStart = bracket.index;
         bracket = bracketRe.exec(name);
     }
@@ -331,7 +334,8 @@ var buildVideoTitleValues = function (fileName, videoBps, options) {
         releaseGroup = trailing[1];
         tech = tech.slice(0, trailing.index);
     }
-    var year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?$/;
+    // the year at the end, or right before a last bracket: "Movie (2020) {Extended Cut}"
+    var year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?(?=$|\s*[([{](?!\d{4})[^()[\]{}]*[)\]}]$)/;
     var episode = titlePart.match(/\bS\d{2}\s?E\d{2,4}(?:[-+]?E\d{2,4})?\b/i);
     var seriesTitle = titlePart.replace(year, '').trim();
     var episodeCode = '';
@@ -465,8 +469,31 @@ var runMkvPropEdit = function (args, spawnArgs) { return __awaiter(void 0, void 
         }
     });
 }); };
+var rescanFile = function (args) {
+    var _a = args.inputFileObj, _id = _a._id, file = _a.file, DB = _a.DB, footprintId = _a.footprintId, hasClosedCaptions = _a.hasClosedCaptions;
+    var fileToScan = {
+        _id: _id,
+        file: file,
+        DB: DB,
+        footprintId: footprintId,
+    };
+    // The result replaces the file object, so keep the data later plugins may need
+    var scanTypes = {
+        exifToolScan: true,
+        mediaInfoScan: true,
+        closedCaptionScan: hasClosedCaptions === true,
+    };
+    // added in 2.19.01
+    if (typeof args.scanIndividualFile !== 'undefined') {
+        return args.scanIndividualFile(fileToScan, scanTypes);
+    }
+    return args.deps.axiosMiddleware('api/v2/scan-individual-file', {
+        file: fileToScan,
+        scanTypes: scanTypes,
+    });
+};
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
-    var lib, filePath, fileObj, rawStreams, streams, videoStreams, videoIndex, videoStream, audioStreams, mkvArgs, capitalKbps, template, nameSource, fileBitRate, videoBps, values, newTitle, currentTitle, trackNum, audioTemplate;
+    var lib, filePath, fileObj, rawStreams, streams, videoStreams, videoIndex, videoStream, audioStreams, mkvArgs, capitalKbps, template, fileBitRate, videoBps, values, newTitle, currentTitle, trackNum, audioTemplate;
     return __generator(this, function (_a) {
         switch (_a.label) {
             case 0:
@@ -484,13 +511,7 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 return [4 /*yield*/, runMkvPropEdit(args, ['--add-track-statistics-tags', filePath])];
             case 1:
                 _a.sent();
-                if (!(typeof args.scanIndividualFile === 'function')) return [3 /*break*/, 3];
-                return [4 /*yield*/, args.scanIndividualFile({
-                        _id: filePath,
-                        file: fileObj.file,
-                        DB: fileObj.DB,
-                        footprintId: fileObj.footprintId,
-                    }, { exifToolScan: false, mediaInfoScan: false, closedCaptionScan: false })];
+                return [4 /*yield*/, rescanFile(args)];
             case 2:
                 fileObj = _a.sent();
                 _a.label = 3;
@@ -505,10 +526,9 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 capitalKbps = args.inputs.capitalKbps === true;
                 template = String(args.inputs.videoTemplate).trim();
                 if (args.inputs.setVideoTitle === true && template && videoStream) {
-                    nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
                     fileBitRate = parseInt(String(fileObj.bit_rate || 0), 10);
                     videoBps = streamBitrate(videoStream) || fileBitRate;
-                    values = buildVideoTitleValues(nameSource, videoBps, {
+                    values = buildVideoTitleValues(filePath, videoBps, {
                         capitalKbps: capitalKbps,
                         sourceNames: args.inputs.sourceNames,
                         resolution: videoResolutionLabel(videoStream, fileObj.video_resolution),

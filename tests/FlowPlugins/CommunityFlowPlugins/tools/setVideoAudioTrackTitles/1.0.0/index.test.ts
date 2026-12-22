@@ -36,6 +36,13 @@ describe('setVideoAudioTrackTitles video titles', () => {
       .toBe('S01E04 | UnknownGroup - 5.5Mbps');
   });
 
+  it('should leave out the year when an edition follows it', () => {
+    expect(videoTitle('Movie (2020) {Extended Cut} (WEBDL-1080p H.264 - GRP).mkv'))
+      .toBe('Movie {Extended Cut} | GRP - 5.5Mbps - WEB');
+    expect(videoTitle('Desert Run 2049 (2017) (WEBDL-1080p H.264 - GRP).mkv'))
+      .toBe('Desert Run 2049 | GRP - 5.5Mbps - WEB');
+  });
+
   it('should handle scene style names', () => {
     expect(videoTitle('Show.Name.S01E02.Episode.Title.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv'))
       .toBe('S01E02 - Episode Title | GROUP - 5.5Mbps - WEB');
@@ -58,6 +65,8 @@ describe('setVideoAudioTrackTitles video titles', () => {
     expect(videoTitle('Show - S01E02 - Title.mkv')).toBe('S01E02 - Title | 5.5Mbps');
     expect(videoTitle('S01E02.mkv')).toBe('S01E02 | 5.5Mbps');
     expect(videoTitle('Dust Road.mkv', 0)).toBe('Dust Road');
+    expect(videoTitle('Show.Name.S01E02.mkv')).toBe('S01E02 | 5.5Mbps');
+    expect(videoTitle('Alien.1979.1080p.mkv')).toBe('Alien | 5.5Mbps');
   });
 
   it('should not take a hyphenated word for the release group', () => {
@@ -245,12 +254,44 @@ describe('setVideoAudioTrackTitles plugin', () => {
       '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
     ]);
     expect(scanIndividualFile).toHaveBeenCalledTimes(1);
+    expect(scanIndividualFile).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv' }),
+      { exifToolScan: true, mediaInfoScan: true, closedCaptionScan: false },
+    );
     expect(cliConfigs[1].spawnArgs).toEqual([
       '/media/Movie (2020) (WEBDL-1080p HEVC - GRP).mkv',
       '--edit', 'track:v1', '--set', 'name=Movie | GRP - 1.5Mbps - WEB',
       '--edit', 'track:a1', '--set', 'name=English 96kbps - 2.0',
     ]);
     expect(res.outputFileObj).toBe(await scanIndividualFile.mock.results[0].value);
+  });
+
+  it('should rescan through the server on older Tdarr versions', async () => {
+    const axiosMiddleware = jest.fn().mockResolvedValue({
+      ffProbeData: { streams: [{ codec_type: 'video', codec_name: 'hevc', tags: { BPS: '1500000' } }] },
+    });
+    await plugin(makeArgs(
+      'Movie (2020).mkv',
+      [{ codec_type: 'video', codec_name: 'hevc', tags: { BPS: '10000000' } }],
+      { refreshTrackStats: true },
+      { deps: { axiosMiddleware } },
+    ));
+
+    expect(axiosMiddleware).toHaveBeenCalledWith('api/v2/scan-individual-file', expect.objectContaining({
+      scanTypes: { exifToolScan: true, mediaInfoScan: true, closedCaptionScan: false },
+    }));
+    expect(cliConfigs[1].spawnArgs).toContain('name=Movie | 1.5Mbps');
+  });
+
+  it('should use the current name when the file was renamed earlier in the flow', async () => {
+    await plugin(makeArgs(
+      'Show - S01E02 - Episode Title-TdarrCacheFile-aB3_x.mkv',
+      [{ codec_type: 'video', codec_name: 'hevc', tags: { BPS: '5500000' } }],
+      {},
+      { originalLibraryFile: { _id: '/media/S01E02.mkv' } },
+    ));
+
+    expect(cliConfigs[0].spawnArgs).toContain('name=S01E02 - Episode Title | 5.5Mbps');
   });
 
   it('should handle streams with no bitrate metadata cleanly', async () => {

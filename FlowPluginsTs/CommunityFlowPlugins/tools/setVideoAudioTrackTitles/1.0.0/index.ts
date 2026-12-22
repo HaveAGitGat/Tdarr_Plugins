@@ -4,6 +4,7 @@ import {
   IpluginInputArgs,
   IpluginOutputArgs,
 } from '../../../../FlowHelpers/1.0.0/interfaces/interfaces';
+import { IFileObject } from '../../../../FlowHelpers/1.0.0/interfaces/synced/IFileObject';
 
 /* eslint-disable no-template-curly-in-string */
 const details = (): IpluginDetails => ({
@@ -273,6 +274,14 @@ const undot = (name: string): string => name
   .replace(/\s+/g, ' ')
   .trim();
 
+const hasTechWord = (text: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i')
+  .test(text);
+
+// "Show.Name.S01E02" and "Alien.1979.1080p" have few dots, but an episode code or a tech word gives them away
+const isDotted = (name: string): boolean => !/\s/.test(name) && /[._]/.test(name) && (
+  (name.match(/[._]/g) || []).length >= 3 || /S\d{2}E\d{2}/i.test(name) || hasTechWord(name)
+);
+
 const isGroup = (group: string): boolean => group.length >= 2 && !isTechWord(group) && !/^sonarr$/i.test(group);
 
 const buildVideoTitleValues = (fileName: string, videoBps: number, options: Record<string, unknown> = {})
@@ -286,16 +295,15 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
     if (isGroup(leading[1].trim())) releaseGroup = leading[1].trim();
     name = name.slice(leading[0].length);
   }
-  if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3) name = undot(name);
+  if (isDotted(name)) name = undot(name);
 
   // Split the name into the title and the technical part. The technical part starts at the first bracket with a tech
   // word in it, "(WEBDL-1080p H.264 - GROUP)", or else everything from the first tech word, "1080p WEB-DL x264-GROUP".
   let techStart = -1;
   const bracketRe = /[([][^()[\]]*[)\]]/g;
-  const hasTechWord = new RegExp(`(?:^|[^A-Za-z0-9])(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i');
   let bracket = bracketRe.exec(name);
   while (bracket) {
-    if (techStart === -1 && hasTechWord.test(bracket[0])) techStart = bracket.index;
+    if (techStart === -1 && hasTechWord(bracket[0])) techStart = bracket.index;
     bracket = bracketRe.exec(name);
   }
   if (techStart === -1) {
@@ -316,7 +324,8 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
     tech = tech.slice(0, trailing.index);
   }
 
-  const year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?$/;
+  // the year at the end, or right before a last bracket: "Movie (2020) {Extended Cut}"
+  const year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?(?=$|\s*[([{](?!\d{4})[^()[\]{}]*[)\]}]$)/;
   const episode = titlePart.match(/\bS\d{2}\s?E\d{2,4}(?:[-+]?E\d{2,4})?\b/i);
   let seriesTitle = titlePart.replace(year, '').trim();
   let episodeCode = '';
@@ -438,6 +447,31 @@ const runMkvPropEdit = async (args: IpluginInputArgs, spawnArgs: string[]): Prom
   }
 };
 
+const rescanFile = (args: IpluginInputArgs): Promise<IFileObject> => {
+  const {
+    _id, file, DB, footprintId, hasClosedCaptions,
+  } = args.inputFileObj;
+  const fileToScan = {
+    _id, file, DB, footprintId,
+  };
+  // The result replaces the file object, so keep the data later plugins may need
+  const scanTypes = {
+    exifToolScan: true,
+    mediaInfoScan: true,
+    closedCaptionScan: hasClosedCaptions === true,
+  };
+
+  // added in 2.19.01
+  if (typeof args.scanIndividualFile !== 'undefined') {
+    return args.scanIndividualFile(fileToScan, scanTypes);
+  }
+
+  return args.deps.axiosMiddleware('api/v2/scan-individual-file', {
+    file: fileToScan,
+    scanTypes,
+  });
+};
+
 const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
   const lib = require('../../../../../methods/lib')();
   // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
@@ -453,17 +487,7 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
   if (args.inputs.refreshTrackStats === true) {
     args.jobLog('Refreshing MKV track statistics tags before building titles.\n');
     await runMkvPropEdit(args, ['--add-track-statistics-tags', filePath]);
-    if (typeof args.scanIndividualFile === 'function') {
-      fileObj = await args.scanIndividualFile(
-        {
-          _id: filePath,
-          file: fileObj.file,
-          DB: fileObj.DB,
-          footprintId: fileObj.footprintId,
-        },
-        { exifToolScan: false, mediaInfoScan: false, closedCaptionScan: false },
-      );
-    }
+    fileObj = await rescanFile(args);
   }
 
   const rawStreams = (fileObj.ffProbeData && fileObj.ffProbeData.streams) || [];
@@ -479,10 +503,9 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
 
   const template = String(args.inputs.videoTemplate).trim();
   if (args.inputs.setVideoTitle === true && template && videoStream) {
-    const nameSource = (args.originalLibraryFile && args.originalLibraryFile._id) || filePath;
     const fileBitRate = parseInt(String((fileObj as unknown as Stream).bit_rate || 0), 10);
     const videoBps = streamBitrate(videoStream) || fileBitRate;
-    const values = buildVideoTitleValues(nameSource, videoBps, {
+    const values = buildVideoTitleValues(filePath, videoBps, {
       capitalKbps,
       sourceNames: args.inputs.sourceNames,
       resolution: videoResolutionLabel(videoStream, fileObj.video_resolution),
