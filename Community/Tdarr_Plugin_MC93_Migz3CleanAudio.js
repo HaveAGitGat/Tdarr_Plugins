@@ -5,7 +5,7 @@ const details = () => ({
   Name: 'Migz Clean Audio Streams',
   Type: 'Audio',
   Operation: 'Transcode',
-  Description: 'This plugin keeps only specified language tracks & can tags tracks with  an unknown language. \n\n',
+  Description: 'This plugin keeps only specified language tracks & can tag tracks with an unknown language. \n\n',
   Version: '2.4',
   Tags: 'pre-processing,ffmpeg,audio only,configurable',
   Inputs: [{
@@ -16,7 +16,7 @@ const details = () => ({
       type: 'text',
     },
     tooltip: `Specify language tag/s here for the audio tracks you'd like to keep
-               \\nRecommended to keep "und" as this stands for undertermined
+               \\nRecommended to keep "und" as this stands for undetermined
                \\nSome files may not have the language specified.
                \\nMust follow ISO-639-2 3 letter format. https://en.wikipedia.org/wiki/List_of_ISO_639-2_codes
                \\nExample:\\n
@@ -253,7 +253,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     }
   }
   // Failsafe to cancel processing if all streams would be removed following this plugin. We don't want no audio.
-  if (audioStreamsRemoved === audioStreamCount) {
+  if (audioStreamsRemoved > 0 && audioStreamsRemoved === audioStreamCount) {
     response.infoLog += '☒Cancelling plugin otherwise all audio tracks would be removed. \n';
     response.processFile = false;
     return response;
