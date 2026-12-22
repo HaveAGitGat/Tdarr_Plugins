@@ -1,3 +1,4 @@
+import isHdrStream from '../../../../FlowHelpers/1.0.0/hdrUtils';
 import {
   IpluginDetails,
   IpluginInputArgs,
@@ -39,23 +40,7 @@ const plugin = (args: IpluginInputArgs): IpluginOutputArgs => {
   let isHdr = false;
 
   if (Array.isArray(args?.inputFileObj?.ffProbeData?.streams)) {
-    for (let i = 0; i < args.inputFileObj.ffProbeData.streams.length; i += 1) {
-      const stream = args.inputFileObj.ffProbeData.streams[i];
-      if (
-        stream.codec_type === 'video'
-            && (
-              (stream.color_transfer === 'smpte2084'
-                    && stream.color_primaries === 'bt2020'
-                    && stream.color_range === 'tv')
-                || (stream.codec_tag_string?.includes('dvhe'))
-                || (stream.codec_tag_string?.includes('dvav'))
-                || (stream.codec_tag_string?.includes('dav1'))
-                || (stream.codec_tag_string?.includes('dvh11'))
-            )
-      ) {
-        isHdr = true;
-      }
-    }
+    isHdr = args.inputFileObj.ffProbeData.streams.some(isHdrStream);
   } else {
     throw new Error('File has not stream data');
   }
