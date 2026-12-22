@@ -3,6 +3,11 @@
 
 const fs = require('fs');
 const chalk = require('chalk');
+const packageJson = require('../package.json');
+
+// Leaves out the packages which the tests need themselves
+const repoPackages = Object.keys({ ...packageJson.dependencies, ...packageJson.devDependencies })
+  .filter((name) => !['chalk', 'import-fresh', 'lodash'].includes(name));
 
 const folders = [
   './Community',
@@ -91,11 +96,23 @@ module.exports.plugin = plugin;`;
     }
 
     let pluginDetails;
+    let dependencies = [];
     try {
       // eslint-disable-next-line import/no-dynamic-require,global-require
-      pluginDetails = require(`.${folder}/${files[i]}`).details();
+      const plugin = require(`.${folder}/${files[i]}`);
+      pluginDetails = plugin.details();
+      dependencies = plugin.dependencies || [];
     } catch (err) {
       console.log(chalk.red(err.message));
+      errorEncountered = true;
+    }
+
+    // Tdarr installs a plugin's dependencies, and runTests.js does the same for its tests
+    const misplaced = dependencies
+      .map((dependency) => dependency.replace(/(.)@.*/, '$1'))
+      .filter((name) => repoPackages.includes(name));
+    if (misplaced.length > 0) {
+      console.log(chalk.red(`Plugin dependencies should not be in package.json: '${folder}/${files[i]}' : ${misplaced.join(', ')}`));
       errorEncountered = true;
     }
 
