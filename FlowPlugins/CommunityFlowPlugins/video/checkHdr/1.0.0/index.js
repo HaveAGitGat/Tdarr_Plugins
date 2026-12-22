@@ -27,27 +27,30 @@ var details = function () { return ({
     ],
 }); };
 exports.details = details;
+// PQ and HLG
+var hdrTransfers = ['smpte2084', 'arib-std-b67'];
+var dvCodecTags = ['dvhe', 'dvh1', 'dvav', 'dva1', 'dav1'];
+var isHdrStream = function (stream) {
+    var _a;
+    var isHdrTransfer = hdrTransfers.includes(stream.color_transfer);
+    // MKV files and MP4 files tagged hvc1/hev1 only signal Dolby Vision in side data. Some ffmpeg
+    // versions keep it when re-encoding to SDR, so ignore it if the stream has a non-HDR transfer.
+    // bt2020-10 is allowed because some Dolby Vision 8.4 (HLG) files use it.
+    var hasDvSideData = (isHdrTransfer || !stream.color_transfer || stream.color_transfer === 'bt2020-10')
+        && ((_a = stream.side_data_list) === null || _a === void 0 ? void 0 : _a.some(function (sideData) { return sideData.dv_profile !== undefined; }));
+    return stream.codec_type === 'video' && ((isHdrTransfer && stream.color_primaries === 'bt2020')
+        || dvCodecTags.some(function (tag) { var _a; return (_a = stream.codec_tag_string) === null || _a === void 0 ? void 0 : _a.includes(tag); })
+        || hasDvSideData);
+};
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b;
     var lib = require('../../../../../methods/lib')();
     // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
     args.inputs = lib.loadDefaultValues(args.inputs, details);
     var isHdr = false;
     if (Array.isArray((_b = (_a = args === null || args === void 0 ? void 0 : args.inputFileObj) === null || _a === void 0 ? void 0 : _a.ffProbeData) === null || _b === void 0 ? void 0 : _b.streams)) {
-        for (var i = 0; i < args.inputFileObj.ffProbeData.streams.length; i += 1) {
-            var stream = args.inputFileObj.ffProbeData.streams[i];
-            if (stream.codec_type === 'video'
-                && ((stream.color_transfer === 'smpte2084'
-                    && stream.color_primaries === 'bt2020'
-                    && stream.color_range === 'tv')
-                    || ((_c = stream.codec_tag_string) === null || _c === void 0 ? void 0 : _c.includes('dvhe'))
-                    || ((_d = stream.codec_tag_string) === null || _d === void 0 ? void 0 : _d.includes('dvav'))
-                    || ((_e = stream.codec_tag_string) === null || _e === void 0 ? void 0 : _e.includes('dav1'))
-                    || ((_f = stream.codec_tag_string) === null || _f === void 0 ? void 0 : _f.includes('dvh11')))) {
-                isHdr = true;
-            }
-        }
+        isHdr = args.inputFileObj.ffProbeData.streams.some(isHdrStream);
     }
     else {
         throw new Error('File has not stream data');
