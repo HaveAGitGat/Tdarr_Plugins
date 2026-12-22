@@ -1,3 +1,4 @@
+import { promises as fsp } from 'fs';
 import fileMoveOrCopy from '../../../../FlowHelpers/1.0.0/fileMoveOrCopy';
 import { fileExists } from '../../../../FlowHelpers/1.0.0/fileUtils';
 import {
@@ -208,8 +209,12 @@ const SOURCES: [RegExp, string][] = [
   [/hdcam/i, 'HDCAM'],
 ];
 
-const EDITION = new RegExp('\\b(Extended\\s+Cut|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
+const EDITION = new RegExp('\\b(Extended\\s+(?:Cut|Edition)|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
   + '|Uncut|Special\\s+Edition|Ultimate\\s+Edition|Redux)\\b', 'i');
+
+// Between the title and the year only an edition in brackets counts, "Movie (Extended) (2020)". Without brackets it
+// can be part of the title.
+const BRACKETED_EDITION = new RegExp(`\\s*[([{]\\s*(${EDITION.source}|Extended)\\s*[)\\]}]\\s*$`, 'i');
 
 const CODEC_GENERIC: Record<string, string> = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1' };
 const CODEC_FAMILY: Record<string, string> = {
@@ -234,6 +239,11 @@ const undot = (name: string): string => name
   .replace(/\s+/g, ' ')
   .trim();
 
+// "Show.Name.S01E02" and "Alien.1979.1080p" have few dots, but an episode code or a tech word gives them away
+const isDotted = (name: string): boolean => !/\s/.test(name) && /[._]/.test(name) && (
+  (name.match(/[._]/g) || []).length >= 3 || /S\d{2}E\d{2}/i.test(name) || hasTechWord(name)
+);
+
 const isGroup = (group: string): boolean => group.length >= 2 && !isTechWord(group)
   && !/^(sonarr|radarr|lidarr|readarr)$/i.test(group);
 
@@ -257,7 +267,7 @@ const splitName = (fileName: string): InameParts => {
     name = name.slice(leading[0].length);
   }
   name = name.replace(/\s*\[[A-F0-9]{8}\]\s*$/i, '');
-  if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3) name = undot(name);
+  if (isDotted(name)) name = undot(name);
 
   // The technical part starts at the first bracket with a tech word in it, or else at the first tech word.
   let techStart = -1;
@@ -345,7 +355,7 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   const audioCodecs = ['eac3', 'ac3', 'aac', 'truehd', 'dts', 'flac', 'opus', 'mp3', 'alac', 'vorbis'];
   const codecOf = (s: Stream): string => String(s.codec_name || '').toLowerCase();
 
-  const videoStream = streams.find((s) => s.codec_type === 'video'
+  const videoStream = streams.find((s) => (s.codec_type === 'video' && Number(s.disposition?.attached_pic) !== 1)
     || (videoCodecs.includes(codecOf(s)) && codecOf(s) !== 'mjpeg'));
   const allAudioStreams = streams.filter((s) => s.codec_type === 'audio' || audioCodecs.includes(codecOf(s)));
 
@@ -481,19 +491,28 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   const yearMatch = parenYear || bareYear;
   if (yearMatch && yearMatch.index !== undefined) {
     [, year] = yearMatch;
-    const beforeYear = name.slice(0, yearMatch.index).trim();
+    let beforeYear = name.slice(0, yearMatch.index).trim();
     afterYear = name.slice(yearMatch.index + yearMatch[0].length).trim();
+    // Move an edition from before the year to after it, where the other names have it
+    const preYearEdition = beforeYear.match(BRACKETED_EDITION);
+    if (preYearEdition && preYearEdition.index) {
+      beforeYear = beforeYear.slice(0, preYearEdition.index);
+      afterYear = `(${preYearEdition[1]}) ${afterYear}`.trim();
+    }
     name = beforeYear;
   }
 
   const templateUsesEdition = opts.template.includes('${edition}');
   let editionTag = '';
-  const postYearEdition = afterYear.match(EDITION);
+  const postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=[([{]\s*)Extended(?=\s*[)\]}])/i);
   if (postYearEdition) {
     editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
     if (templateUsesEdition) {
       const escEdition = postYearEdition[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       afterYear = afterYear.replace(new RegExp(`[({\\[]?\\s*${escEdition}\\s*[)}\\]]?`, 'i'), '').trim();
+    } else if (!opts.template.includes('${notes}')) {
+      // no token to put it in, so keep it as a plain part of the title
+      afterYear = afterYear.replace(/[([{]\s*([^()[\]{}]+?)\s*[)\]}]/, '$1');
     }
   } else {
     const techEdition = tech.match(EDITION);
@@ -501,7 +520,9 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   }
   if (!editionTag && videoStream) {
     const embeddedEdition = String((videoStream.tags && videoStream.tags.title) || '').match(EDITION);
-    if (embeddedEdition) editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
+    // the track title can hold the movie title, so "Uncut" is not an edition in "Uncut Gems"
+    const isInTitle = !!embeddedEdition && parts.title.toLowerCase().includes(embeddedEdition[0].toLowerCase());
+    if (embeddedEdition && !isInTitle) editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
   }
   if (afterYear) name = `${name} ${afterYear}`.trim();
 
@@ -576,6 +597,13 @@ const sniffEncoder = (filePath: string): string => {
   } catch (err) {
     return 'unreadable';
   }
+};
+
+// A name that only differs in case is the same file on a case-insensitive filesystem
+const isSameFile = async (a: string, b: string): Promise<boolean> => {
+  if (a.toLowerCase() !== b.toLowerCase()) return false;
+  const [statA, statB] = await Promise.all([fsp.stat(a), fsp.stat(b)]);
+  return statA.ino === statB.ino && statA.dev === statB.dev;
 };
 
 interface Iarr {
@@ -712,7 +740,7 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
     return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
   }
 
-  if (newPath.toLowerCase() !== filePath.toLowerCase() && await fileExists(newPath)) {
+  if (await fileExists(newPath) && !await isSameFile(filePath, newPath)) {
     args.jobLog(`Target file already exists, skipping rename to avoid overwriting: ${newPath}\n`);
     return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
   }

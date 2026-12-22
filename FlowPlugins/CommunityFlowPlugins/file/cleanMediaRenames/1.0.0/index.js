@@ -51,6 +51,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.plugin = exports.details = exports.buildCleanName = void 0;
+var fs_1 = require("fs");
 var fileMoveOrCopy_1 = __importDefault(require("../../../../FlowHelpers/1.0.0/fileMoveOrCopy"));
 var fileUtils_1 = require("../../../../FlowHelpers/1.0.0/fileUtils");
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
@@ -212,8 +213,11 @@ var SOURCES = [
     [/sdtv/i, 'SDTV'],
     [/hdcam/i, 'HDCAM'],
 ];
-var EDITION = new RegExp('\\b(Extended\\s+Cut|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
+var EDITION = new RegExp('\\b(Extended\\s+(?:Cut|Edition)|Director(?:\'?s)?\\s+Cut|Theatrical(?:\\s+Cut)?|Unrated'
     + '|Uncut|Special\\s+Edition|Ultimate\\s+Edition|Redux)\\b', 'i');
+// Between the title and the year only an edition in brackets counts, "Movie (Extended) (2020)". Without brackets it
+// can be part of the title.
+var BRACKETED_EDITION = new RegExp("\\s*[([{]\\s*(".concat(EDITION.source, "|Extended)\\s*[)\\]}]\\s*$"), 'i');
 var CODEC_GENERIC = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1' };
 var CODEC_FAMILY = {
     x265: 'hevc', 'H.265': 'hevc', HEVC: 'hevc', x264: 'h264', 'H.264': 'h264', AV1: 'av1',
@@ -234,6 +238,8 @@ var undot = function (name) { return name
     .replace(/@@/g, '.')
     .replace(/\s+/g, ' ')
     .trim(); };
+// "Show.Name.S01E02" and "Alien.1979.1080p" have few dots, but an episode code or a tech word gives them away
+var isDotted = function (name) { return !/\s/.test(name) && /[._]/.test(name) && ((name.match(/[._]/g) || []).length >= 3 || /S\d{2}E\d{2}/i.test(name) || hasTechWord(name)); };
 var isGroup = function (group) { return group.length >= 2 && !isTechWord(group)
     && !/^(sonarr|radarr|lidarr|readarr)$/i.test(group); };
 // Splits a filename (without extension) into the title, the technical part and the release group.
@@ -250,7 +256,7 @@ var splitName = function (fileName) {
         name = name.slice(leading[0].length);
     }
     name = name.replace(/\s*\[[A-F0-9]{8}\]\s*$/i, '');
-    if (!/\s/.test(name) && (name.match(/[._]/g) || []).length >= 3)
+    if (isDotted(name))
         name = undot(name);
     // The technical part starts at the first bracket with a tech word in it, or else at the first tech word.
     var techStart = -1;
@@ -339,8 +345,11 @@ var buildCleanName = function (fileObj, opts) {
     var videoCodecs = ['hevc', 'h264', 'av1', 'vp9', 'vp8', 'mpeg2video', 'mpeg4'];
     var audioCodecs = ['eac3', 'ac3', 'aac', 'truehd', 'dts', 'flac', 'opus', 'mp3', 'alac', 'vorbis'];
     var codecOf = function (s) { return String(s.codec_name || '').toLowerCase(); };
-    var videoStream = streams.find(function (s) { return s.codec_type === 'video'
-        || (videoCodecs.includes(codecOf(s)) && codecOf(s) !== 'mjpeg'); });
+    var videoStream = streams.find(function (s) {
+        var _a;
+        return (s.codec_type === 'video' && Number((_a = s.disposition) === null || _a === void 0 ? void 0 : _a.attached_pic) !== 1)
+            || (videoCodecs.includes(codecOf(s)) && codecOf(s) !== 'mjpeg');
+    });
     var allAudioStreams = streams.filter(function (s) { return s.codec_type === 'audio' || audioCodecs.includes(codecOf(s)); });
     var audioStream = null;
     if (allAudioStreams.length > 0) {
@@ -513,16 +522,26 @@ var buildCleanName = function (fileObj, opts) {
         year = yearMatch[1];
         var beforeYear = name.slice(0, yearMatch.index).trim();
         afterYear = name.slice(yearMatch.index + yearMatch[0].length).trim();
+        // Move an edition from before the year to after it, where the other names have it
+        var preYearEdition = beforeYear.match(BRACKETED_EDITION);
+        if (preYearEdition && preYearEdition.index) {
+            beforeYear = beforeYear.slice(0, preYearEdition.index);
+            afterYear = "(".concat(preYearEdition[1], ") ").concat(afterYear).trim();
+        }
         name = beforeYear;
     }
     var templateUsesEdition = opts.template.includes('${edition}');
     var editionTag = '';
-    var postYearEdition = afterYear.match(EDITION);
+    var postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=[([{]\s*)Extended(?=\s*[)\]}])/i);
     if (postYearEdition) {
         editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
         if (templateUsesEdition) {
             var escEdition = postYearEdition[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             afterYear = afterYear.replace(new RegExp("[({\\[]?\\s*".concat(escEdition, "\\s*[)}\\]]?"), 'i'), '').trim();
+        }
+        else if (!opts.template.includes('${notes}')) {
+            // no token to put it in, so keep it as a plain part of the title
+            afterYear = afterYear.replace(/[([{]\s*([^()[\]{}]+?)\s*[)\]}]/, '$1');
         }
     }
     else {
@@ -532,7 +551,9 @@ var buildCleanName = function (fileObj, opts) {
     }
     if (!editionTag && videoStream) {
         var embeddedEdition = String((videoStream.tags && videoStream.tags.title) || '').match(EDITION);
-        if (embeddedEdition)
+        // the track title can hold the movie title, so "Uncut" is not an edition in "Uncut Gems"
+        var isInTitle = !!embeddedEdition && parts.title.toLowerCase().includes(embeddedEdition[0].toLowerCase());
+        if (embeddedEdition && !isInTitle)
             editionTag = embeddedEdition[0].replace(/\s+/g, ' ').trim();
     }
     if (afterYear)
@@ -610,6 +631,21 @@ var sniffEncoder = function (filePath) {
         return 'unreadable';
     }
 };
+// A name that only differs in case is the same file on a case-insensitive filesystem
+var isSameFile = function (a, b) { return __awaiter(void 0, void 0, void 0, function () {
+    var _a, statA, statB;
+    return __generator(this, function (_b) {
+        switch (_b.label) {
+            case 0:
+                if (a.toLowerCase() !== b.toLowerCase())
+                    return [2 /*return*/, false];
+                return [4 /*yield*/, Promise.all([fs_1.promises.stat(a), fs_1.promises.stat(b)])];
+            case 1:
+                _a = _b.sent(), statA = _a[0], statB = _a[1];
+                return [2 /*return*/, statA.ino === statB.ino && statA.dev === statB.dev];
+        }
+    });
+}); };
 var arrBase = function (url) {
     var u = String(url || '').trim();
     return u ? "".concat(u.replace(/\/+$/, '').replace(/\/api\/v3$/, ''), "/api/v3") : '';
@@ -780,13 +816,15 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                     args.jobLog("Dry run, would rename to: ".concat(newBase, "\n"));
                     return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables }];
                 }
-                _b = newPath.toLowerCase() !== filePath.toLowerCase();
-                if (!_b) return [3 /*break*/, 5];
                 return [4 /*yield*/, (0, fileUtils_1.fileExists)(newPath)];
             case 4:
                 _b = (_c.sent());
-                _c.label = 5;
+                if (!_b) return [3 /*break*/, 6];
+                return [4 /*yield*/, isSameFile(filePath, newPath)];
             case 5:
+                _b = !(_c.sent());
+                _c.label = 6;
+            case 6:
                 if (_b) {
                     args.jobLog("Target file already exists, skipping rename to avoid overwriting: ".concat(newPath, "\n"));
                     return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables }];
@@ -798,15 +836,15 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                         args: args,
                         requireSourceDeletion: true,
                     })];
-            case 6:
-                _c.sent();
-                args.jobLog("Renamed to: ".concat(newBase, "\n"));
-                if (!(args.inputs.rescan === true)) return [3 /*break*/, 8];
-                return [4 /*yield*/, rescan(args, sonarr, radarr, newPath)];
             case 7:
                 _c.sent();
-                _c.label = 8;
-            case 8: return [2 /*return*/, {
+                args.jobLog("Renamed to: ".concat(newBase, "\n"));
+                if (!(args.inputs.rescan === true)) return [3 /*break*/, 9];
+                return [4 /*yield*/, rescan(args, sonarr, radarr, newPath)];
+            case 8:
+                _c.sent();
+                _c.label = 9;
+            case 9: return [2 /*return*/, {
                     outputFileObj: __assign(__assign({}, args.inputFileObj), { _id: newPath }),
                     outputNumber: 1,
                     variables: args.variables,

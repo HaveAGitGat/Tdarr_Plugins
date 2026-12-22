@@ -3,6 +3,12 @@ import { IpluginInputArgs } from '../../../../../../FlowPluginsTs/FlowHelpers/1.
 
 const mockFileMoveOrCopy = jest.fn();
 const mockFileExists = jest.fn();
+const mockStat = jest.fn();
+
+jest.mock('fs', () => ({
+  ...jest.requireActual('fs'),
+  promises: { stat: (...args: unknown[]) => mockStat(...args) },
+}));
 
 jest.mock('../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/fileMoveOrCopy', () => ({
   __esModule: true,
@@ -181,6 +187,46 @@ describe('cleanMediaRenames buildCleanName', () => {
     })).toBe('Paper Moons Directors Cut (2023) (Bluray-1080p - GRPC).mkv');
   });
 
+  it('should clean short dotted names', () => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean('Show.Name.S01E02.mkv', streams)).toBe('Show Name S01E02 (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Show_S01E02.mkv', streams)).toBe('Show S01E02 (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Alien.1979.1080p.mkv', streams)).toBe('Alien (1979) (1080p H.264 - UnknownGroup).mkv');
+    expect(clean('Dr. Strange.mkv', streams)).toBe('Dr. Strange (1080p H.264 - UnknownGroup).mkv');
+  });
+
+  it.each([
+    ['Movie (Extended) (2020) (Bluray-1080p H.264 - GRP).mkv', undefined,
+      'Movie (2020) {Extended} (Bluray-1080p H.264 - GRP).mkv'],
+    ['Movie [Extended Cut] (2020) (Bluray-1080p H.264 - GRP).mkv', undefined,
+      'Movie (2020) {Extended Cut} (Bluray-1080p H.264 - GRP).mkv'],
+    ['Movie (Part 2) (2020) (Bluray-1080p H.264 - GRP).mkv', undefined,
+      'Movie (2020) (Part 2) (Bluray-1080p H.264 - GRP).mkv'],
+    ['Movie (Extended) (2020) (Bluray-1080p H.264 - GRP).mkv', '${title} (${year}) (${sourceResolution})',
+      'Movie Extended (2020) (Bluray-1080p).mkv'],
+    ['Movie (Extended) (2020) (Bluray-1080p H.264 - GRP).mkv', '${title} (${year}) (${notes}) (${sourceResolution})',
+      'Movie (2020) (Extended) (Bluray-1080p).mkv'],
+    ['Extended Family (2020) (Bluray-1080p H.264 - GRP).mkv', undefined,
+      'Extended Family (2020) (Bluray-1080p H.264 - GRP).mkv'],
+  ])('should give the same name on a second run for %s (%s)', (name, customTemplate, expected) => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    const options = customTemplate ? { template: customTemplate } : {};
+    expect(clean(name, streams, options)).toBe(expected);
+    expect(clean(expected, streams, options)).toBe(expected);
+  });
+
+  it('should not take an edition from a track title that repeats the movie title', () => {
+    const name = 'Uncut Gems (2019) (Bluray-1080p H.264 - GRP).mkv';
+    expect(clean(name, [video('h264', { tags: { title: 'Uncut Gems | GRP - 5Mbps' } }), audio('aac', 2, 'eng')]))
+      .toBe(name);
+  });
+
+  it('should skip cover art when reading the video stream', () => {
+    const cover = video('mjpeg', { disposition: { attached_pic: 1 } });
+    expect(clean('Movie (2020).mkv', [cover, video('hevc', { color_transfer: 'smpte2084' }), audio('aac', 2, 'eng')]))
+      .toBe('Movie (2020) (1080p HDR10 HEVC - UnknownGroup).mkv');
+  });
+
   it('should write DTS-X without a colon and strip illegal filename characters', () => {
     expect(clean(
       'Movie.2022.2160p.BluRay.HEVC.DTS-X-GRP.mkv',
@@ -269,6 +315,17 @@ describe('cleanMediaRenames plugin', () => {
     expect(mockFileMoveOrCopy).not.toHaveBeenCalled();
     expect(result.outputFileObj._id).toBe(args.inputFileObj._id);
     expect(args.jobLog).toHaveBeenCalledWith(expect.stringContaining('Target file already exists'));
+  });
+
+  it.each([
+    ['skip a different file', 2, 0],
+    ['rename the same file', 1, 1],
+  ])('should %s when the new name only differs in case', async (_name, inode, moves) => {
+    mockFileExists.mockResolvedValue(true);
+    mockStat.mockResolvedValueOnce({ ino: 1, dev: 1 }).mockResolvedValueOnce({ ino: inode, dev: 1 });
+    await plugin(makeArgs('Movie (2020) (BLURAY-1080p H.264 DDP 5.1 - GRP).mkv'));
+
+    expect(mockFileMoveOrCopy).toHaveBeenCalledTimes(moves);
   });
 
   it('should rescan Sonarr after renaming when enabled and log when nothing matches', async () => {
