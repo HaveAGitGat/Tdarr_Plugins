@@ -754,5 +754,25 @@ const tests = [
       },
     },
   },
+  // Test: target_bitrate_modifier >= 1 skips encoding
+  {
+    input: {
+      file: _.cloneDeep(require('../sampleData/media/sampleH264_1.json')),
+      librarySettings: {},
+      inputs: {
+        target_bitrate_modifier: '1',
+      },
+      otherArguments: {},
+    },
+    output: {
+      processFile: false,
+      preset: '',
+      container: '.mkv',
+      handBrakeMode: false,
+      FFmpegMode: true,
+      reQueueAfter: true,
+      infoLog: '☒ Target bitrate modifier has been set to 1 or higher. Will not encode. Exiting\n',
+    },
+  },
 ];
 void run(tests);
