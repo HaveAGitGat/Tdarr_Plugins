@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -35,12 +68,18 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
         if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
     }
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.plugin = exports.details = void 0;
 var child_process_1 = require("child_process");
+var path_1 = __importDefault(require("path"));
+var util_1 = require("util");
+var hdrUtils_1 = __importStar(require("../../../../FlowHelpers/1.0.0/hdrUtils"));
 var details = function () { return ({
     name: 'Check HDR Video',
-    description: "\n  Checks the HDR format of a video file and routes by type:\n  Output 1: Dolby Vision (Matroska DOVI side data or MP4/MOV dvhe/dvh1/dvav/dva1/dav1 codec tags).\n  Output 2: HDR10+ (container side data or optional ffprobe frame check for SMPTE 2094-40 dynamic metadata).\n  Output 3: Other HDR (HDR10 / PQ smpte2084 or HLG arib-std-b67).\n  Output 4: SDR (not HDR).\n  Dual-layer Dolby Vision + HDR10+ files route to Output 1 (Dolby Vision).\n  ",
+    description: "Check which HDR format, if any, the video has.\n  Files with both Dolby Vision and HDR10+ are treated as Dolby Vision.",
     style: {
         borderColor: 'orange',
     },
@@ -52,17 +91,17 @@ var details = function () { return ({
     icon: 'faQuestion',
     inputs: [
         {
-            label: 'Probe Frames For HDR10+',
+            label: 'Check For HDR10+',
             name: 'probeHdr10Plus',
             type: 'boolean',
             defaultValue: 'true',
             inputUI: {
                 type: 'switch',
             },
-            tooltip: "For PQ/HLG files whose stream metadata does not already list HDR10+, inspect the first 48 frames\n      with ffprobe for SMPTE 2094-40 dynamic metadata (60 s timeout). Turn off to skip running ffprobe.",
+            tooltip: "Specify whether to check the first 48 frames of PQ and HLG files for HDR10+ using FFprobe.\n      If disabled, HDR10+ files go to output 3.",
         },
         {
-            label: 'On HDR10+ Probe Error',
+            label: 'On HDR10+ Check Error',
             name: 'onProbeError',
             type: 'string',
             defaultValue: 'otherHdr',
@@ -75,10 +114,21 @@ var details = function () { return ({
                 ],
                 displayConditions: {
                     logic: 'AND',
-                    sets: [{ logic: 'AND', inputs: [{ name: 'probeHdr10Plus', value: 'true', condition: '===' }] }],
+                    sets: [
+                        {
+                            logic: 'AND',
+                            inputs: [
+                                {
+                                    name: 'probeHdr10Plus',
+                                    value: 'true',
+                                    condition: '===',
+                                },
+                            ],
+                        },
+                    ],
                 },
             },
-            tooltip: "What to do if the ffprobe frame check fails, times out or returns no readable frames.\n      \\notherHdr - route to Output 3 (Other HDR)\n      \\nhdr10plus - route to Output 2 (HDR10+) to avoid accidentally stripping dynamic metadata\n      \\nfail - throw an error and fail the flow",
+            tooltip: "Specify what to do if FFprobe can't read the frames, or takes longer than 60 seconds.\n      \\notherHdr - use output 3\n      \\nhdr10plus - use output 2, so that HDR10+ metadata is not lost by mistake\n      \\nfail - fail the plugin",
         },
     ],
     outputs: [
@@ -92,185 +142,106 @@ var details = function () { return ({
         },
         {
             number: 3,
-            tooltip: 'File is other HDR (HDR10 / HLG)',
+            tooltip: 'File is other HDR (HDR10 or HLG)',
         },
         {
             number: 4,
-            tooltip: 'File is SDR (not HDR)',
+            tooltip: 'File is not HDR',
         },
     ],
 }); };
 exports.details = details;
-var execProbe = function (bin, cliArgs) { return new Promise(function (resolve) {
-    (0, child_process_1.execFile)(bin, cliArgs, { encoding: 'utf8', timeout: 60000, maxBuffer: 64 * 1024 * 1024 }, function (err, stdout, stderr) {
-        if (err) {
-            var e = err;
-            resolve({
-                ok: false,
-                stdout: String(stdout || ''),
-                stderr: String(stderr || ''),
-                errCode: e.code,
-                errMsg: e.message,
-            });
-        }
-        else {
-            resolve({ ok: true, stdout: String(stdout || ''), stderr: String(stderr || '') });
-        }
-    });
-}); };
-var ffprobeCandidates = function (ffmpegPath) {
-    var candidates = [];
-    if (ffmpegPath && /ffmpeg(\.exe)?$/i.test(ffmpegPath)) {
-        var derived = ffmpegPath.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1');
-        if (derived !== 'ffprobe')
-            candidates.push(derived);
-    }
-    candidates.push('ffprobe');
-    return candidates;
-};
-var countFrames = function (stdout) {
-    try {
-        var frames_1 = JSON.parse(stdout).frames;
-        return Array.isArray(frames_1) ? frames_1.length : 0;
-    }
-    catch (err) {
-        return 0;
-    }
-};
-var probeHdr10Plus = function (args, filePath, videoIdx) { return __awaiter(void 0, void 0, void 0, function () {
-    var cliArgs, candidates, _i, candidates_1, bin, res, reason, detail;
-    return __generator(this, function (_a) {
-        switch (_a.label) {
+var execFileAsync = (0, util_1.promisify)(child_process_1.execFile);
+var hasHdr10PlusFrames = function (args, videoIndex) { return __awaiter(void 0, void 0, void 0, function () {
+    var runFfprobe, _a, stdout, stderr;
+    var _b;
+    return __generator(this, function (_c) {
+        switch (_c.label) {
             case 0:
-                cliArgs = [
+                runFfprobe = function (ffprobePath) { return execFileAsync(ffprobePath, [
                     '-v', 'error',
                     '-select_streams',
-                    "v:".concat(videoIdx),
+                    "v:".concat(videoIndex),
                     '-read_intervals', '%+#48',
                     '-show_frames',
                     '-show_entries', 'frame=side_data_list',
                     '-of', 'json',
-                    filePath,
-                ];
-                candidates = ffprobeCandidates(args.ffmpegPath || '');
-                _i = 0, candidates_1 = candidates;
-                _a.label = 1;
+                    args.inputFileObj._id,
+                ], { timeout: 60000, maxBuffer: 64 * 1024 * 1024 }); };
+                return [4 /*yield*/, runFfprobe(path_1.default.join(path_1.default.dirname(args.ffmpegPath), 'ffprobe'))
+                        .catch(function (err) {
+                        // Custom ffmpeg installs may not include ffprobe
+                        if (err.code === 'ENOENT') {
+                            return runFfprobe('ffprobe');
+                        }
+                        throw err;
+                    })];
             case 1:
-                if (!(_i < candidates_1.length)) return [3 /*break*/, 4];
-                bin = candidates_1[_i];
-                return [4 /*yield*/, execProbe(bin, cliArgs)];
-            case 2:
-                res = _a.sent();
-                if (res.ok) {
-                    if (countFrames(res.stdout) === 0) {
-                        reason = res.stderr.trim() || 'no error output';
-                        args.jobLog("HDR10+ ffprobe check using \"".concat(bin, "\" returned no readable frames: ").concat(reason, "\n"));
-                        return [2 /*return*/, null];
-                    }
-                    return [2 /*return*/, /SMPTE ?2094-40/i.test(res.stdout)];
+                _a = _c.sent(), stdout = _a.stdout, stderr = _a.stderr;
+                // ffprobe can exit without an error even if it can't decode the video
+                if (!((_b = JSON.parse(stdout).frames) === null || _b === void 0 ? void 0 : _b.length)) {
+                    throw new Error("FFprobe could not read any frames: ".concat(stderr));
                 }
-                detail = (res.stderr || res.errMsg || 'unknown error').trim();
-                if (res.errCode === 'ENOENT' && bin !== candidates[candidates.length - 1]) {
-                    args.jobLog("ffprobe not found at \"".concat(bin, "\", falling back to PATH\n"));
-                }
-                else {
-                    args.jobLog("HDR10+ ffprobe check failed using \"".concat(bin, "\": ").concat(detail, "\n"));
-                    return [2 /*return*/, null];
-                }
-                _a.label = 3;
-            case 3:
-                _i++;
-                return [3 /*break*/, 1];
-            case 4: return [2 /*return*/, null];
+                return [2 /*return*/, stdout.includes('SMPTE2094-40')];
         }
     });
 }); };
-var dvCodecTags = ['dvhe', 'dvh1', 'dvav', 'dva1', 'dav1'];
-var dvTransfers = ['smpte2084', 'arib-std-b67', 'bt2020-10'];
-// Same rules as Check Dolby Vision: some ffmpeg versions keep the Dolby Vision record when re-encoding to SDR,
-// so ignore it on a non-HDR transfer unless the base layer is meant to be SDR (compatibility id 2).
-var isDolbyVision = function (stream) {
-    var tag = String(stream.codec_tag_string || '').toLowerCase();
-    if (dvCodecTags.some(function (dvTag) { return tag.includes(dvTag); })) {
-        return true;
-    }
-    var sideData = Array.isArray(stream.side_data_list) ? stream.side_data_list : [];
-    return sideData.some(function (sd) { return sd.dv_profile !== undefined && (!stream.color_transfer
-        || dvTransfers.includes(stream.color_transfer)
-        || sd.dv_bl_signal_compatibility_id === 2); });
-};
-var hasHdr10PlusSideData = function (stream) {
-    var sideData = Array.isArray(stream.side_data_list) ? stream.side_data_list : [];
-    return sideData.some(function (sd) { return /hdr10\+|smpte ?2094-40/i.test(String(sd.side_data_type || '')); });
-};
-var isPqOrHlg = function (stream) {
-    var transfer = String(stream.color_transfer || '').toLowerCase();
-    return transfer === 'smpte2084' || transfer === 'arib-std-b67';
-};
+var isHdr10Plus = function (args, videoIndex) { return __awaiter(void 0, void 0, void 0, function () {
+    var err_1;
+    return __generator(this, function (_a) {
+        switch (_a.label) {
+            case 0:
+                _a.trys.push([0, 2, , 3]);
+                return [4 /*yield*/, hasHdr10PlusFrames(args, videoIndex)];
+            case 1: return [2 /*return*/, _a.sent()];
+            case 2:
+                err_1 = _a.sent();
+                args.jobLog("HDR10+ check failed: ".concat(err_1));
+                if (args.inputs.onProbeError === 'fail') {
+                    throw err_1;
+                }
+                return [2 /*return*/, args.inputs.onProbeError === 'hdr10plus'];
+            case 3: return [2 /*return*/];
+        }
+    });
+}); };
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
-    var lib, streams, videoStreams, mainVideos, hdrCandidate, probed, onError;
-    var _a, _b;
+    var lib, streams, videoStreams, hdrIndex, outputNumber, _a;
+    var _b;
     return __generator(this, function (_c) {
         switch (_c.label) {
             case 0:
                 lib = require('../../../../../methods/lib')();
-                // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
+                // eslint-disable-next-line no-param-reassign
                 args.inputs = lib.loadDefaultValues(args.inputs, details);
-                streams = (_b = (_a = args === null || args === void 0 ? void 0 : args.inputFileObj) === null || _a === void 0 ? void 0 : _a.ffProbeData) === null || _b === void 0 ? void 0 : _b.streams;
+                streams = (_b = args.inputFileObj.ffProbeData) === null || _b === void 0 ? void 0 : _b.streams;
                 if (!Array.isArray(streams)) {
                     throw new Error('File has no stream data');
                 }
-                videoStreams = streams.filter(function (s) { return s.codec_type === 'video'; });
-                mainVideos = videoStreams
-                    .map(function (stream, videoIdx) { return ({ stream: stream, videoIdx: videoIdx }); })
-                    .filter(function (_a) {
-                    var stream = _a.stream;
-                    return !['mjpeg', 'png'].includes(String(stream.codec_name || '').toLowerCase());
-                });
-                if (mainVideos.some(function (_a) {
-                    var stream = _a.stream;
-                    return isDolbyVision(stream);
-                })) {
-                    args.jobLog('Detected Dolby Vision\n');
-                    return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables }];
-                }
-                if (mainVideos.some(function (_a) {
-                    var stream = _a.stream;
-                    return hasHdr10PlusSideData(stream);
-                })) {
-                    args.jobLog('Detected HDR10+ from stream metadata\n');
-                    return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 2, variables: args.variables }];
-                }
-                hdrCandidate = mainVideos.find(function (_a) {
-                    var stream = _a.stream;
-                    return isPqOrHlg(stream);
-                });
-                if (!hdrCandidate) return [3 /*break*/, 3];
-                if (!(args.inputs.probeHdr10Plus === true)) return [3 /*break*/, 2];
-                return [4 /*yield*/, probeHdr10Plus(args, args.inputFileObj._id, hdrCandidate.videoIdx)];
+                videoStreams = streams.filter(function (stream) { return stream.codec_type === 'video'; });
+                hdrIndex = videoStreams.findIndex(hdrUtils_1.default);
+                outputNumber = 4;
+                if (!videoStreams.some(function (stream) { return (0, hdrUtils_1.getDoviRecord)(stream) || (0, hdrUtils_1.hasDvCodecTag)(stream); })) return [3 /*break*/, 1];
+                outputNumber = 1;
+                return [3 /*break*/, 4];
             case 1:
-                probed = _c.sent();
-                if (probed === true) {
-                    args.jobLog('Detected HDR10+ dynamic metadata via frame probe\n');
-                    return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 2, variables: args.variables }];
-                }
-                if (probed === null) {
-                    onError = String(args.inputs.onProbeError || 'otherHdr');
-                    if (onError === 'fail') {
-                        throw new Error('HDR10+ ffprobe check failed');
-                    }
-                    if (onError === 'hdr10plus') {
-                        args.jobLog('Routing to HDR10+ because On HDR10+ Probe Error is set to hdr10plus\n');
-                        return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 2, variables: args.variables }];
-                    }
-                }
-                _c.label = 2;
+                if (!(hdrIndex !== -1)) return [3 /*break*/, 4];
+                _a = args.inputs.probeHdr10Plus;
+                if (!_a) return [3 /*break*/, 3];
+                return [4 /*yield*/, isHdr10Plus(args, hdrIndex)];
             case 2:
-                args.jobLog("Detected HDR (".concat(hdrCandidate.stream.color_transfer, ")\n"));
-                return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 3, variables: args.variables }];
+                _a = (_c.sent());
+                _c.label = 3;
             case 3:
-                args.jobLog('Detected SDR (not HDR)\n');
-                return [2 /*return*/, { outputFileObj: args.inputFileObj, outputNumber: 4, variables: args.variables }];
+                outputNumber = _a ? 2 : 3;
+                _c.label = 4;
+            case 4:
+                args.jobLog(details().outputs[outputNumber - 1].tooltip);
+                return [2 /*return*/, {
+                        outputFileObj: args.inputFileObj,
+                        outputNumber: outputNumber,
+                        variables: args.variables,
+                    }];
         }
     });
 }); };
