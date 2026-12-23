@@ -2,23 +2,33 @@ import fs from 'fs';
 import path from 'path';
 import { IpluginInputArgs } from './interfaces/interfaces';
 
-const getVaapiRenderDevice = (): string => {
-  const defaultDevice = '/dev/dri/renderD128';
+const defaultVaapiDevice = '/dev/dri/renderD128';
+
+const getRenderDevices = (): string[] => {
   try {
     const driDir = '/dev/dri';
     if (!fs.existsSync(driDir)) {
-      return defaultDevice;
+      return [];
     }
-    const files = fs.readdirSync(driDir);
-    const renderDevices = files
+    return fs.readdirSync(driDir)
       .filter((f) => f.startsWith('renderD'))
       .sort()
       .map((f) => path.join(driDir, f));
-    return renderDevices.length > 0 ? renderDevices[0] : defaultDevice;
   } catch (err) {
-    return defaultDevice;
+    return [];
   }
 };
+
+const getVaapiInputArgs = (device: string): string[] => [
+  '-hwaccel',
+  'vaapi',
+  '-hwaccel_device',
+  device,
+  '-hwaccel_output_format',
+  'vaapi',
+];
+
+const vaapiFilter = '-vf format=nv12,hwupload';
 
 export const hasEncoder = async ({
   ffmpegPath,
@@ -99,6 +109,35 @@ export const hasEncoder = async ({
   }
 
   return isEnabled;
+};
+
+// With more than one render device (e.g. iGPU + dGPU, or a virtual KMS device),
+// the first one is not always able to encode, so use the first device that can.
+const getVaapiRenderDevice = async (
+  targetCodec: string,
+  args: IpluginInputArgs,
+): Promise<{ device: string, probedEnabled?: boolean }> => {
+  const devices = getRenderDevices();
+  if (devices.length <= 1) {
+    return { device: devices[0] || defaultVaapiDevice };
+  }
+  // eslint-disable-next-line no-restricted-syntax
+  for (const device of devices) {
+    // eslint-disable-next-line no-await-in-loop
+    const works = await hasEncoder({
+      ffmpegPath: args.ffmpegPath,
+      encoder: `${targetCodec}_vaapi`,
+      inputArgs: getVaapiInputArgs(device),
+      outputArgs: [],
+      filter: vaapiFilter,
+      args,
+    });
+    if (works) {
+      args.jobLog(`Using VAAPI render device ${device}`);
+      return { device, probedEnabled: true };
+    }
+  }
+  return { device: devices[0], probedEnabled: false };
 };
 
 interface IgpuEncoder {
@@ -211,16 +250,8 @@ export const getEncoder = async ({
     args.workerType
     && args.workerType.includes('gpu')
     && hardwareEncoding && (supportedGpuEncoders.includes(targetCodec))) {
-    const vaapiDevice = getVaapiRenderDevice();
-    const vaapiInputArgs = [
-      '-hwaccel',
-      'vaapi',
-      '-hwaccel_device',
-      vaapiDevice,
-      '-hwaccel_output_format',
-      'vaapi',
-    ];
-    const vaapiFilter = '-vf format=nv12,hwupload';
+    const initialVaapiDevice = getRenderDevices()[0] || defaultVaapiDevice;
+    const vaapiInputArgs = getVaapiInputArgs(initialVaapiDevice);
 
     const gpuEncoders: IgpuEncoder[] = [
       {
@@ -371,8 +402,14 @@ export const getEncoder = async ({
         throw new Error(`Could not find encoder ${targetCodec} for hardware ${hardwareType}`);
       }
 
+      const selected = filteredGpuEncoders[idx];
+      if (selected.encoder.includes('vaapi')) {
+        const { device } = await getVaapiRenderDevice(targetCodec, args);
+        selected.inputArgs = getVaapiInputArgs(device);
+      }
+
       return {
-        ...filteredGpuEncoders[idx],
+        ...selected,
         isGpu: true,
         enabledDevices: [],
       };
@@ -382,6 +419,16 @@ export const getEncoder = async ({
 
     // eslint-disable-next-line no-restricted-syntax
     for (const gpuEncoder of filteredGpuEncoders) {
+      if (gpuEncoder.encoder.includes('vaapi')) {
+        // eslint-disable-next-line no-await-in-loop
+        const { device, probedEnabled } = await getVaapiRenderDevice(targetCodec, args);
+        gpuEncoder.inputArgs = getVaapiInputArgs(device);
+        if (probedEnabled !== undefined) {
+          gpuEncoder.enabled = probedEnabled;
+          // eslint-disable-next-line no-continue
+          continue;
+        }
+      }
       // eslint-disable-next-line no-await-in-loop
       gpuEncoder.enabled = await hasEncoder({
         ffmpegPath: args.ffmpegPath,
