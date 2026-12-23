@@ -69,6 +69,22 @@ describe('setVideoAudioTrackTitles video titles', () => {
     expect(videoTitle('Alien.1979.1080p.mkv')).toBe('Alien | 5.5Mbps');
   });
 
+  it('should keep title words that look like a source, group or year', () => {
+    expect(videoTitle("Charlotte's Web (2006).mkv")).toBe("Charlotte's Web | 5.5Mbps");
+    expect(videoTitle('Charlottes.Web.2006.1080p.BluRay.x264-GRPC.mkv'))
+      .toBe('Charlottes Web | GRPC - 5.5Mbps - Bluray');
+    expect(videoTitle('Show.Name.S01E02.WEB.x264-GRPD.mkv')).toBe('S01E02 | GRPD - 5.5Mbps - WEB');
+    expect(videoTitle('show.name.s01e02.web.x264-grpd.mkv')).toBe('S01E02 | grpd - 5.5Mbps - WEB');
+    expect(videoTitle('[REC] (2007).mkv')).toBe('[REC] | 5.5Mbps');
+    expect(videoTitle('1917.mkv')).toBe('1917 | 5.5Mbps');
+    expect(videoTitle('1917 (2019).mkv')).toBe('1917 | 5.5Mbps');
+  });
+
+  it('should write bitrates below 1 Mbps in kbps', () => {
+    expect(videoTitle('Dust Road.mkv', 720000)).toBe('Dust Road | 720kbps');
+    expect(videoTitle('Dust Road.mkv', 1000000)).toBe('Dust Road | 1Mbps');
+  });
+
   it('should not take a hyphenated word for the release group', () => {
     expect(buildVideoTitleValues('/media/Show - S01E02 - X-Men.mkv', 0).releaseGroup).toBe('');
     expect(buildVideoTitleValues('/media/[SubGrp] Ember Knights - S01E03 (1080p) [ABCD1234].mkv', 0).releaseGroup)

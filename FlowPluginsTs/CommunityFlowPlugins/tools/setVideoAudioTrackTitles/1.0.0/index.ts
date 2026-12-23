@@ -181,7 +181,7 @@ const streamBitrate = (stream: Stream): number => {
 const formatVideoBitrate = (bps: number, capitalKbps: boolean): string => {
   const kbps = bps / 1000;
   if (kbps <= 0) return '';
-  if (kbps < 700) return `${roundTo16(bps)}${capitalKbps ? 'Kbps' : 'kbps'}`;
+  if (kbps < 1000) return `${roundTo16(bps)}${capitalKbps ? 'Kbps' : 'kbps'}`;
   return `${Math.round((kbps / 1000) * 2) / 2}Mbps`;
 };
 
@@ -290,7 +290,7 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
   let releaseGroup = '';
 
   // "[Group] Show - 01 (1080p)", but not "[Title] (2020)"
-  const leading = name.match(/^\[([^\]]+)\]\s*(?!\(\d{4})/);
+  const leading = name.match(/^\[([^\]]+)\](?!\s*\(\d{4}\))\s*/);
   if (leading) {
     if (isGroup(leading[1].trim())) releaseGroup = leading[1].trim();
     name = name.slice(leading[0].length);
@@ -307,8 +307,11 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
     bracket = bracketRe.exec(name);
   }
   if (techStart === -1) {
-    const firstTech = name.match(new RegExp(`\\s(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i'));
-    if (firstTech) techStart = firstTech.index as number;
+    // "Web" is a title word ("Charlotte's Web"), releases write the source as "WEB" or "web"
+    const techRe = new RegExp(`\\s(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'gi');
+    let firstTech = techRe.exec(name);
+    while (firstTech && firstTech[0].trim() === 'Web') firstTech = techRe.exec(name);
+    if (firstTech) techStart = firstTech.index;
   }
   const titlePart = (techStart > 0 ? name.slice(0, techStart) : name).replace(/[\s-]+$/, '').trim();
   let tech = techStart > 0 ? name.slice(techStart) : '';
@@ -327,7 +330,8 @@ const buildVideoTitleValues = (fileName: string, videoBps: number, options: Reco
   // the year at the end, or right before a last bracket: "Movie (2020) {Extended Cut}"
   const year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?(?=$|\s*[([{](?!\d{4})[^()[\]{}]*[)\]}]$)/;
   const episode = titlePart.match(/\bS\d{2}\s?E\d{2,4}(?:[-+]?E\d{2,4})?\b/i);
-  let seriesTitle = titlePart.replace(year, '').trim();
+  // "1917" is the whole title, not a year to remove
+  let seriesTitle = titlePart.replace(year, '').trim() || titlePart;
   let episodeCode = '';
   let episodeTitle = '';
   if (episode) {
