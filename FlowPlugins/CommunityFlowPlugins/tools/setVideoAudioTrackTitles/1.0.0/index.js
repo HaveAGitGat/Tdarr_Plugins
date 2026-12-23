@@ -292,13 +292,16 @@ var hasTechWord = function (text) { return new RegExp("(?:^|[^A-Za-z0-9])(?:".co
     .test(text); };
 // "Show.Name.S01E02" and "Alien.1979.1080p" have few dots, but an episode code or a tech word gives them away
 var isDotted = function (name) { return !/\s/.test(name) && /[._]/.test(name) && ((name.match(/[._]/g) || []).length >= 3 || /S\d{2}E\d{2}/i.test(name) || hasTechWord(name)); };
+// "{imdb-tt1234567}" or "[tmdbid-123]" in names made for media servers
+var MEDIA_ID = /\s*(?:\{(?:imdb|tmdb|tvdb)(?:id)?-\w+\}|\[(?:imdb|tmdb|tvdb)(?:id)?-\w+\])/gi;
 var isGroup = function (group) { return group.length >= 2 && !isTechWord(group) && !/^sonarr$/i.test(group); };
 var buildVideoTitleValues = function (fileName, videoBps, options) {
     if (options === void 0) { options = {}; }
-    var name = (fileName.split('/').pop() || '').replace(/\.[^.]+$/, '').replace(/-TdarrCacheFile-[\w-]+/gi, '');
+    var name = (fileName.split('/').pop() || '').replace(/\.[^.]+$/, '').replace(/-TdarrCacheFile-[\w-]+/gi, '')
+        .replace(MEDIA_ID, '');
     var releaseGroup = '';
-    // "[Group] Show - 01 (1080p)", but not "[Title] (2020)"
-    var leading = name.match(/^\[([^\]]+)\](?!\s*\(\d{4}\))\s*/);
+    // "[Group] Show - 01 (1080p)", but not "[Title] (2020)" or "[Title] 2 (2020)"
+    var leading = name.match(new RegExp('^\\[([^\\]]+)\\]([\\s._]*)(?=[^(\\[]*\\p{L})', 'u'));
     if (leading) {
         if (isGroup(leading[1].trim()))
             releaseGroup = leading[1].trim();
@@ -328,16 +331,22 @@ var buildVideoTitleValues = function (fileName, videoBps, options) {
     var titlePart = (techStart > 0 ? name.slice(0, techStart) : name).replace(/[\s-]+$/, '').trim();
     var tech = techStart > 0 ? name.slice(techStart) : '';
     // Release group: after the last " - " inside the bracket, or "-GROUP" right after it or after the last tech word.
+    var hasOtherGroup = false;
     var inBracket = tech.match(/ - ([^()[\]]+)[)\]]/);
     var trailing = tech.match(/-([A-Za-z0-9][\w.]*)$/);
     if (inBracket && isGroup(inBracket[1].trim())) {
         releaseGroup = inBracket[1].trim();
+        hasOtherGroup = true;
         tech = tech.replace(inBracket[0], ')');
     }
     else if (trailing && isGroup(trailing[1])) {
         releaseGroup = trailing[1];
+        hasOtherGroup = true;
         tech = tech.slice(0, trailing.index);
     }
+    // With a group at the end too, the first bracket is part of the title: "[Title] 3 Subtitle (2020) (1080p - GROUP)"
+    if (leading && hasOtherGroup)
+        titlePart = "[".concat(leading[1], "]").concat(leading[2] ? ' ' : '').concat(titlePart);
     // the year at the end, or right before a last bracket: "Movie (2020) {Extended Cut}"
     var year = /\s*\(?\b(?:19|20)\d{2}(?:-\d{4})?\b\)?(?=$|\s*[([{](?!\d{4})[^()[\]{}]*[)\]}]$)/;
     var episode = titlePart.match(/\bS\d{2}\s?E\d{2,4}(?:[-+]?E\d{2,4})?\b/i);

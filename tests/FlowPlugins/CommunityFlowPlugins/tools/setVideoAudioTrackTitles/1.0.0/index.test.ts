@@ -41,6 +41,9 @@ describe('setVideoAudioTrackTitles video titles', () => {
       .toBe('Movie {Extended Cut} | GRP - 5.5Mbps - WEB');
     expect(videoTitle('Desert Run 2049 (2017) (WEBDL-1080p H.264 - GRP).mkv'))
       .toBe('Desert Run 2049 | GRP - 5.5Mbps - WEB');
+    expect(videoTitle('Movie (2020) {imdb-tt1234567} {Final Cut} (WEBDL-1080p H.264 - GRP).mkv'))
+      .toBe('Movie {Final Cut} | GRP - 5.5Mbps - WEB');
+    expect(videoTitle('Movie (2020) [tmdbid-123] - [Bluray-1080p].mkv')).toBe('Movie | 5.5Mbps - Bluray');
   });
 
   it('should handle scene style names', () => {
@@ -76,6 +79,9 @@ describe('setVideoAudioTrackTitles video titles', () => {
     expect(videoTitle('Show.Name.S01E02.WEB.x264-GRPD.mkv')).toBe('S01E02 | GRPD - 5.5Mbps - WEB');
     expect(videoTitle('show.name.s01e02.web.x264-grpd.mkv')).toBe('S01E02 | grpd - 5.5Mbps - WEB');
     expect(videoTitle('[REC] (2007).mkv')).toBe('[REC] | 5.5Mbps');
+    expect(videoTitle('[REC]² (2009) (Bluray-1080p x264 - GRP).mkv')).toBe('[REC]² | GRP - 5.5Mbps - Bluray');
+    expect(videoTitle('[REC] 3 Genesis (2012) (Bluray-1080p x264 - GRP).mkv'))
+      .toBe('[REC] 3 Genesis | GRP - 5.5Mbps - Bluray');
     expect(videoTitle('1917.mkv')).toBe('1917 | 5.5Mbps');
     expect(videoTitle('1917 (2019).mkv')).toBe('1917 | 5.5Mbps');
   });
