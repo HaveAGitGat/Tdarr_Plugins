@@ -241,6 +241,87 @@ describe('cleanMediaRenames buildCleanName', () => {
       .toBe(name);
   });
 
+  it.each([
+    "Charlotte's Web (2006) (Bluray-1080p H.264 - GRP).mkv",
+    'Show - S01E02 - Deal With It (WEBDL-1080p H.264 - GRP).mkv',
+    'Show - S01E02 - Mad Max (WEBDL-1080p H.264 - GRP).mkv',
+    'Show - S01E02 - For Real (WEBDL-1080p H.264 - GRP).mkv',
+    'Show - S01E02 - Dan (WEBDL-1080p H.264 - GRP).mkv',
+    'Show - S01E02 - Fin (WEBDL-1080p H.264 - GRP).mkv',
+    '[REC] (2007) (Bluray-1080p H.264 - GRP).mkv',
+    '[REC]² (2009) (Bluray-1080p H.264 - GRP).mkv',
+    '[REC] 3 Genesis (2012) (Bluray-1080p H.264 - UnknownGroup).mkv',
+    'Movie (2020) {imdb-tt1234567} {Final Cut} (Bluray-1080p H.264 - GRP).mkv',
+  ])('should not take title words for tags in %s', (name) => {
+    expect(clean(name, [video(), audio('aac', 2, 'eng')])).toBe(name);
+  });
+
+  it.each([
+    ["Charlotte's Web (2006).mkv", "Charlotte's Web (2006) (1080p H.264 - UnknownGroup).mkv"],
+    ['[REC]² (2009).mkv', '[REC]² (2009) (1080p H.264 - UnknownGroup).mkv'],
+    ['[REC].2007.1080p.BluRay.x264-GRP.mkv', '[REC] (2007) (Bluray-1080p H.264 - GRP).mkv'],
+    ['[SubGrp] Ember Knights - S01E03 (1080p) [ABCD1234].mkv', 'Ember Knights S01E03 (1080p H.264 - SubGrp).mkv'],
+    ['[SubGrp]Ember Knights - S01E03 [1080p].mkv', 'Ember Knights S01E03 (1080p H.264 - SubGrp).mkv'],
+    ['Charlottes.Web.2006.1080p.BluRay.x264-GRP.mkv', 'Charlottes Web (2006) (Bluray-1080p H.264 - GRP).mkv'],
+    ['Show.Name.S01E02.Deal.With.It.1080p.WEB.h264-GRP.mkv',
+      'Show Name - S01E02 - Deal With It (WEB-1080p H.264 - GRP).mkv'],
+    ['Show.Name.S01E02.Title.REAL.PROPER.iT.1080p.WEB-DL.H.264-GRP.mkv',
+      'Show Name - S01E02 - Title (WEBDL-1080p REPACK H.264 - GRP).mkv'],
+    ['Movie.Title.2020.Proper.Multi.1080p.BluRay.x264-GRP.mkv',
+      'Movie Title (2020) (Bluray-1080p REPACK H.264 - GRP).mkv'],
+    ['Movie.Title.Rus.Eng.1080p.BluRay.x264-GRP.mkv', 'Movie Title (Bluray-1080p H.264 - GRP).mkv'],
+    ['Movie (2020) {edition-Extended Cut} [Bluray-1080p][x264]-GRP.mkv',
+      'Movie (2020) {Extended Cut} (Bluray-1080p H.264 - GRP).mkv'],
+    ['Movie (2020) {imdb-tt1234567} {edition-Final Cut} [Bluray-1080p][x264]-GRP.mkv',
+      'Movie (2020) {imdb-tt1234567} {Final Cut} (Bluray-1080p H.264 - GRP).mkv'],
+  ])('should clean %s and then leave it alone', (name, expected) => {
+    const streams = [video(), audio('aac', 2, 'eng')];
+    expect(clean(name, streams)).toBe(expected);
+    expect(clean(expected, streams)).toBe(expected);
+  });
+
+  it('should not label video that is now SDR as HDR', () => {
+    const dovi = { side_data_type: 'DOVI configuration record', dv_profile: 8 };
+    const name = 'Movie (2020) (Bluray-1080p HDR10 DV HEVC - GRP).mkv';
+    const label = (extra: Stream): string => clean(name, [video('hevc', extra), audio('aac', 2, 'eng')]);
+    expect(label({ color_transfer: 'bt709', side_data_list: [{ ...dovi, dv_bl_signal_compatibility_id: 1 }] }))
+      .toBe('Movie (2020) (Bluray-1080p HEVC - GRP).mkv');
+    expect(label({ color_transfer: 'bt709', side_data_list: [{ ...dovi, dv_bl_signal_compatibility_id: 2 }] }))
+      .toBe('Movie (2020) (Bluray-1080p DV HEVC - GRP).mkv');
+    expect(label({ color_transfer: 'smpte2084' })).toBe(name);
+    expect(label({})).toBe(name);
+  });
+
+  it('should read HDR10+ from the filename', () => {
+    const streams = (extra: Stream = {}): Stream[] => [video('hevc', extra), audio('aac', 2, 'eng')];
+    ['HDR10+', 'HDR10+ DV'].forEach((hdr) => {
+      const name = `Movie (2020) (Bluray-1080p ${hdr} HEVC - GRP).mkv`;
+      expect(clean(name, streams())).toBe(name);
+      expect(clean(name, streams({ color_transfer: 'smpte2084' }))).toBe(name);
+      expect(clean(name, streams({ color_transfer: 'bt709' }))).toBe('Movie (2020) (Bluray-1080p HEVC - GRP).mkv');
+    });
+  });
+
+  it.each([
+    ['SMPTE ST 2094 App 4', undefined, 'HDR10+'],
+    ['Dolby Vision / SMPTE ST 2094 App 4', 'HDR10 / HDR10+ Profile B', 'HDR10+'],
+    ['SMPTE ST 2086', 'HDR10', 'HDR10'],
+  ])('should read HDR10+ from MediaInfo format %s', (format, compatibility, label) => {
+    const track = { '@type': 'Video', HDR_Format: format, HDR_Format_Compatibility: compatibility };
+    const rename = (fileName: string): string => buildCleanName({
+      _id: `/media/${fileName}`,
+      ffProbeData: { streams: [video('hevc', { color_transfer: 'smpte2084' }), audio('aac', 2, 'eng')] },
+      mediaInfo: { track: [track] },
+      video_resolution: '1080p',
+    }, {
+      template, primaryLanguages: ['eng'], unknownGroup: 'UnknownGroup', sourceTitle: null, sniffEncoder: () => 'none',
+    });
+    const expected = `Movie (2020) (WEBDL-1080p ${label} HEVC - GRP).mkv`;
+    expect(rename('Movie.2020.1080p.WEB-DL.HEVC-GRP.mkv')).toBe(expected);
+    expect(rename('Movie.2020.1080p.WEB-DL.HDR10+.HEVC-GRP.mkv')).toBe(expected);
+    expect(rename(expected)).toBe(expected);
+  });
+
   it('should skip cover art when reading the video stream', () => {
     const cover = video('mjpeg', { disposition: { attached_pic: 1 } });
     expect(clean('Movie (2020).mkv', [cover, video('hevc', { color_transfer: 'smpte2084' }), audio('aac', 2, 'eng')]))

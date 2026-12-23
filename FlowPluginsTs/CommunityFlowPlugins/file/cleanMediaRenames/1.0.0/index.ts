@@ -1,4 +1,6 @@
-import { promises as fsp } from 'fs';
+import {
+  closeSync, openSync, promises as fsp, readSync,
+} from 'fs';
 import fileMoveOrCopy from '../../../../FlowHelpers/1.0.0/fileMoveOrCopy';
 import { fileExists } from '../../../../FlowHelpers/1.0.0/fileUtils';
 import {
@@ -191,9 +193,19 @@ const hasTechWord = (text: string): boolean => new RegExp(`(?:^|[^A-Za-z0-9])(?:
   .test(text);
 
 // Tags scene names put between the title and the technical part, for example "Title.2020.REPACK.MULTi.1080p".
-const TAG_WORD = new RegExp('\\s+(?:REPACK\\d?|PROPER|REAL|RERIP|iNTERNAL|v[2-9]|MULTi|DUAL|Dual-?Audio|Multi-?Audio'
-  + '|DL|MSubs?|Multi-?Subs?|HDR10\\+?|HDR|DV|HLG|10bit|Hi10P?|AMZN|DSNP|NF|CR|MAX|HULU|ATVP|iT'
-  + '|Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha)$', 'i');
+const CLEAR_TAGS = 'REPACK\\d?|RERIP|v[2-9]|Dual-?Audio|Multi-?Audio|MSubs?|Multi-?Subs?|HDR10\\+?|HDR|HLG|10bit|Hi10P?'
+  + '|AMZN|DSNP|ATVP';
+const LANGUAGE_TAGS = 'Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha';
+const CLEAR_TAG = new RegExp(`\\s+(?:${CLEAR_TAGS})$`, 'i');
+// These are also ordinary words ("Deal With It", "Mad Max"), so only the exact scene spelling counts, and a language
+// only next to another one.
+const EXACT_TAG = new RegExp('\\s+(?:PROPER|REAL|iNTERNAL|INTERNAL|MULTi|MULTI|DUAL|DL|DV|NF|CR|MAX|HULU|iT'
+  + `|(?:${LANGUAGE_TAGS})(?:\\s+(?:${LANGUAGE_TAGS}))+)$`);
+// After the year no title words follow, so there any spelling counts.
+const TAGS_AFTER_YEAR = new RegExp('(?<=\\S\\s+\\(?(?:19|20)\\d{2}\\)?)'
+  + `(?:\\s+(?:${CLEAR_TAGS}|PROPER|REAL|INTERNAL|MULTI|DUAL|DL|DV|NF|CR|MAX|HULU|iT|${LANGUAGE_TAGS}))+$`, 'i');
+const findTag = (title: string): RegExpMatchArray | null => title.match(TAGS_AFTER_YEAR) || title.match(CLEAR_TAG)
+  || title.match(EXACT_TAG);
 
 // Each source: how to find it in the technical part and the name to use.
 const SOURCES: [RegExp, string][] = [
@@ -260,10 +272,11 @@ const splitName = (fileName: string): InameParts => {
   let name = fileName;
   let group = '';
 
-  // "[Group] Show - 01 (1080p) [ABCD1234]", but not "[Title] (2020)"
-  const leading = name.match(/^\[([^\]]+)\]\s*(?!\(\d{4})/);
+  // "[Group] Show - 01 (1080p) [ABCD1234]", but not "[Title] (2020)" or "[Title] 2 (2020)"
+  const leading = name.match(new RegExp('^\\[([^\\]]+)\\]([\\s._]*)(?=[^(\\[]*\\p{L})', 'u'));
+  const leadingIsTech = !!leading && hasTechWord(leading[1]);
   if (leading) {
-    if (isGroup(leading[1].trim()) && !hasTechWord(leading[1])) group = leading[1].trim();
+    if (isGroup(leading[1].trim()) && !leadingIsTech) group = leading[1].trim();
     name = name.slice(leading[0].length);
   }
   name = name.replace(/\s*\[[A-F0-9]{8}\]\s*$/i, '');
@@ -278,39 +291,52 @@ const splitName = (fileName: string): InameParts => {
     bracket = bracketRe.exec(name);
   }
   if (techStart === -1) {
-    const firstTech = name.match(new RegExp(`\\s(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'i'));
-    if (firstTech) techStart = firstTech.index as number;
+    // "Web" is a title word ("Charlotte's Web"), releases write the source as "WEB" or "web"
+    const techRe = new RegExp(`\\s(?:${TECH_WORDS})(?![A-Za-z0-9])`, 'gi');
+    let firstTech = techRe.exec(name);
+    while (firstTech && firstTech[0].trim() === 'Web') firstTech = techRe.exec(name);
+    if (firstTech) techStart = firstTech.index;
   }
   let title = (techStart > 0 ? name.slice(0, techStart) : name).trim();
   let tech = techStart > 0 ? name.slice(techStart).trim() : '';
 
   // Scene tags right before the technical part belong to it.
-  let tag = title.match(TAG_WORD);
+  let tag = findTag(title);
   while (tag && techStart > 0) {
     tech = `${tag[0].trim()} ${tech}`;
     title = title.slice(0, tag.index).trim();
-    tag = title.match(TAG_WORD);
+    tag = findTag(title);
   }
 
   // Release group: after the last " - " inside the bracket, as "-GROUP" at the very end, or as " -GROUP" stuck to
   // the end of the title. Avoid splitting hyphenated audio tags like "DTS-X-GRP" into group "X-GRP".
   const techForGroup = tech.replace(/\bDTS-(?:X|HD(?:-(?:MA|HRA))?)\b/gi, (m) => m.replace(/-/g, ' '));
+  let hasOtherGroup = false;
   const inBracket = tech.match(/ - ([^()[\]]+)[)\]]/);
   const trailing = techForGroup.match(/-([A-Za-z0-9][\w.-]*)$/);
   const stuck = title.match(/\s-([^\s()-][^()]*)$/);
   if (inBracket) {
     const candidate = inBracket[1].trim().replace(new RegExp(`^(?:(?:${TECH_WORDS})-)+`, 'i'), '');
-    if (isGroup(candidate)) group = candidate;
+    if (isGroup(candidate)) {
+      group = candidate;
+      hasOtherGroup = true;
+    }
     tech = tech.replace(inBracket[0], ')');
   } else if (trailing && isGroup(trailing[1])) {
     [, group] = trailing;
+    hasOtherGroup = true;
     tech = tech.slice(0, trailing.index);
   } else if (stuck && isGroup(stuck[1].trim()) && techStart > 0) {
     group = stuck[1].trim();
+    hasOtherGroup = true;
     title = title.slice(0, stuck.index).trim();
   }
+  // With a group at the end too, the first bracket is part of the title: "[Title] 3 Subtitle (2020) (1080p - GROUP)"
+  if (leading && hasOtherGroup && !leadingIsTech) title = `[${leading[1]}]${leading[2] ? ' ' : ''}${title}`;
   return { title, tech, group };
 };
+
+const MEDIA_ID = /\s*(?:\{(?:imdb|tmdb|tvdb)(?:id)?-\w+\}|\[(?:imdb|tmdb|tvdb)(?:id)?-\w+\])/gi;
 
 // Characters some filesystems don't allow are left out, unless the current name already has them, "Title:sub"
 const fillTemplate = (template: string, values: Record<string, string>, currentName: string): string => {
@@ -403,19 +429,29 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     else videoCodecTag = generic;
   }
 
-  const probeBlob = JSON.stringify(fileObj.ffProbeData || {}).toLowerCase();
+  // An SDR file can still have HDR in its name or leftover Dolby Vision data from before a transcode. bt2020-10 is not
+  // counted as SDR because some Dolby Vision 8.4 files use it.
+  const transfer = String(videoStream?.color_transfer || '').toLowerCase().replace('unknown', '');
+  const isSdr = !!transfer && !['smpte2084', 'arib-std-b67', 'bt2020-10'].includes(transfer);
+  const nameHasHdr10Plus = /\bHDR10\+(?!\w)/i.test(stem);
+  const mediaInfoText = JSON.stringify(fileObj.mediaInfo || {});
   let hdrTag = '';
   if (videoStream) {
-    const transfer = String(videoStream.color_transfer || '').toLowerCase();
     const sideDataList: Stream[] = Array.isArray(videoStream.side_data_list) ? videoStream.side_data_list : [];
     const sideHas = (text: string): boolean => sideDataList
       .some((s) => String(s.side_data_type || '').toLowerCase().includes(text));
 
-    const hasDV = sideHas('dovi') || sideHas('dolby') || /\bDV\b/.test(fileNameOld)
-      || probeBlob.includes('dovi') || probeBlob.includes('dolby vision');
-    const hasHDR10Plus = sideHas('hdr10+ dynamic metadata');
-    const hasHDR10 = transfer === 'smpte2084'
-      || (!!fileObj.mediaInfo && JSON.stringify(fileObj.mediaInfo).includes('HDR10'));
+    const hasHDR10 = !isSdr && (transfer === 'smpte2084'
+      || mediaInfoText.includes('HDR10') || mediaInfoText.includes('SMPTE ST 2094 App 4'));
+    // Compatibility id 2 is Dolby Vision with an SDR base layer (profile 8.2)
+    const hasDV = isSdr ? sideDataList.some((s) => s.dv_bl_signal_compatibility_id === 2)
+      : sideHas('dovi') || sideHas('dolby') || /dovi|dolby vision/i.test(JSON.stringify(videoStream))
+        || ((!!transfer || hasHDR10) && /\bDV\b/.test(stem));
+    // ffprobe only shows HDR10+ on frames, not on the stream. MediaInfo does show it, so the filename only counts when
+    // MediaInfo has no HDR details.
+    const hasHDR10Plus = !isSdr && (/HDR10\+|SMPTE ST 2094 App 4/.test(mediaInfoText)
+      || sideHas('hdr10+ dynamic metadata')
+      || (hasHDR10 && nameHasHdr10Plus && !mediaInfoText.includes('HDR_Format')));
     const hasHLG = transfer === 'arib-std-b67';
 
     if (hasDV && hasHDR10Plus) hdrTag = 'HDR10+ DV';
@@ -425,10 +461,10 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     else if (hasHDR10) hdrTag = 'HDR10';
     else if (hasHLG) hdrTag = 'HLG';
   }
-  if (!hdrTag) {
-    if (/\bHDR10\+\b/i.test(stem)) hdrTag = 'HDR10+';
+  if (!hdrTag && !isSdr) {
+    if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+(?!\w)/i.test(stem)) hdrTag = 'HDR10+ DV';
+    else if (nameHasHdr10Plus) hdrTag = 'HDR10+';
     else if (/\bHDR10\s+DV\b|\bDV\s+HDR10\b/i.test(stem)) hdrTag = 'HDR10 DV';
-    else if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+\b/i.test(stem)) hdrTag = 'HDR10+ DV';
     else if (/\bHDR10\b/i.test(stem)) hdrTag = 'HDR10';
     else if (/\bDolby\s*Vision\b/i.test(stem)) hdrTag = 'DV';
     else if (/(?<![a-zA-Z])DV(?![a-zA-Z])/.test(stem)) hdrTag = 'DV';
@@ -504,10 +540,24 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
     name = beforeYear;
   }
 
+  // Media server IDs like "{imdb-tt1234567}" and "[tmdbid-123]" stay right after the year
+  let idTag = '';
+  if (year && opts.template.includes('(${year})')) {
+    const ids = afterYear.match(MEDIA_ID) || [];
+    idTag = ids.map((id) => id.trim()).join(' ');
+    afterYear = afterYear.replace(MEDIA_ID, ' ').trim();
+  }
+
   const templateUsesEdition = opts.template.includes('${edition}');
   let editionTag = '';
+  // "{edition-Final Cut}" is how Plex and Radarr write any edition, "{Final Cut}" is how the default template does
+  const bracedEdition = afterYear.match(/\{(?:edition-)?([^{}]+)\}/i);
   const postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=^|[([{]\s*)Extended(?=$|\s*[)\]}])/i);
-  if (postYearEdition) {
+  if (bracedEdition) {
+    editionTag = bracedEdition[1].trim();
+    afterYear = afterYear.replace(bracedEdition[0], templateUsesEdition ? ' ' : ` ${editionTag} `)
+      .replace(/\s+/g, ' ').trim();
+  } else if (postYearEdition) {
     editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
     if (templateUsesEdition) {
       const escEdition = postYearEdition[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -566,8 +616,10 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
   const resolution = resMatch ? resMatch[1] : (resMap[fileObj.video_resolution || ''] || '');
   const sourceResolution = sourceTag && resolution ? `${sourceTag}-${resolution}` : sourceTag || resolution;
 
-  return fillTemplate(opts.template, {
+  const template = idTag ? opts.template.replace('(${year})', '(${year}) ${idTag}') : opts.template;
+  return fillTemplate(template, {
     title: name,
+    idTag,
     year,
     version: episode ? '' : versionTag,
     notes,
@@ -585,19 +637,19 @@ const buildCleanName = (fileObj: IfileInfo, opts: IcleanOptions): string => {
 };
 
 const sniffEncoder = (filePath: string): string => {
+  let fd = -1;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const fs = require('fs');
-    const fd = fs.openSync(filePath, 'r');
+    fd = openSync(filePath, 'r');
     const buf = Buffer.alloc(32 * 1024 * 1024);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
+    const n = readSync(fd, buf, 0, buf.length, 0);
     const b = buf.subarray(0, n);
     if (b.includes('x265 (build')) return 'x265';
     if (b.includes('x264 - core')) return 'x264';
     return 'none';
   } catch (err) {
     return 'unreadable';
+  } finally {
+    if (fd !== -1) closeSync(fd);
   }
 };
 

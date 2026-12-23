@@ -197,9 +197,19 @@ var isTechWord = function (word) { return new RegExp("^(?:".concat(TECH_WORDS, "
 var hasTechWord = function (text) { return new RegExp("(?:^|[^A-Za-z0-9])(?:".concat(TECH_WORDS, ")(?![A-Za-z0-9])"), 'i')
     .test(text); };
 // Tags scene names put between the title and the technical part, for example "Title.2020.REPACK.MULTi.1080p".
-var TAG_WORD = new RegExp('\\s+(?:REPACK\\d?|PROPER|REAL|RERIP|iNTERNAL|v[2-9]|MULTi|DUAL|Dual-?Audio|Multi-?Audio'
-    + '|DL|MSubs?|Multi-?Subs?|HDR10\\+?|HDR|DV|HLG|10bit|Hi10P?|AMZN|DSNP|NF|CR|MAX|HULU|ATVP|iT'
-    + '|Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha)$', 'i');
+var CLEAR_TAGS = 'REPACK\\d?|RERIP|v[2-9]|Dual-?Audio|Multi-?Audio|MSubs?|Multi-?Subs?|HDR10\\+?|HDR|HLG|10bit|Hi10P?'
+    + '|AMZN|DSNP|ATVP';
+var LANGUAGE_TAGS = 'Rus|Eng|Ger|Fre|Spa|Ita|Por|Jpn|Chi|Kor|Ara|Pol|Dut|Swe|Nor|Dan|Fin|Tur|Heb|Hin|Vie|Tha';
+var CLEAR_TAG = new RegExp("\\s+(?:".concat(CLEAR_TAGS, ")$"), 'i');
+// These are also ordinary words ("Deal With It", "Mad Max"), so only the exact scene spelling counts, and a language
+// only next to another one.
+var EXACT_TAG = new RegExp('\\s+(?:PROPER|REAL|iNTERNAL|INTERNAL|MULTi|MULTI|DUAL|DL|DV|NF|CR|MAX|HULU|iT'
+    + "|(?:".concat(LANGUAGE_TAGS, ")(?:\\s+(?:").concat(LANGUAGE_TAGS, "))+)$"));
+// After the year no title words follow, so there any spelling counts.
+var TAGS_AFTER_YEAR = new RegExp('(?<=\\S\\s+\\(?(?:19|20)\\d{2}\\)?)'
+    + "(?:\\s+(?:".concat(CLEAR_TAGS, "|PROPER|REAL|INTERNAL|MULTI|DUAL|DL|DV|NF|CR|MAX|HULU|iT|").concat(LANGUAGE_TAGS, "))+$"), 'i');
+var findTag = function (title) { return title.match(TAGS_AFTER_YEAR) || title.match(CLEAR_TAG)
+    || title.match(EXACT_TAG); };
 // Each source: how to find it in the technical part and the name to use.
 var SOURCES = [
     [/remux/i, 'Remux'],
@@ -248,10 +258,11 @@ var isGroup = function (group) { return group.length >= 2 && !isTechWord(group)
 var splitName = function (fileName) {
     var name = fileName;
     var group = '';
-    // "[Group] Show - 01 (1080p) [ABCD1234]", but not "[Title] (2020)"
-    var leading = name.match(/^\[([^\]]+)\]\s*(?!\(\d{4})/);
+    // "[Group] Show - 01 (1080p) [ABCD1234]", but not "[Title] (2020)" or "[Title] 2 (2020)"
+    var leading = name.match(new RegExp('^\\[([^\\]]+)\\]([\\s._]*)(?=[^(\\[]*\\p{L})', 'u'));
+    var leadingIsTech = !!leading && hasTechWord(leading[1]);
     if (leading) {
-        if (isGroup(leading[1].trim()) && !hasTechWord(leading[1]))
+        if (isGroup(leading[1].trim()) && !leadingIsTech)
             group = leading[1].trim();
         name = name.slice(leading[0].length);
     }
@@ -268,41 +279,54 @@ var splitName = function (fileName) {
         bracket = bracketRe.exec(name);
     }
     if (techStart === -1) {
-        var firstTech = name.match(new RegExp("\\s(?:".concat(TECH_WORDS, ")(?![A-Za-z0-9])"), 'i'));
+        // "Web" is a title word ("Charlotte's Web"), releases write the source as "WEB" or "web"
+        var techRe = new RegExp("\\s(?:".concat(TECH_WORDS, ")(?![A-Za-z0-9])"), 'gi');
+        var firstTech = techRe.exec(name);
+        while (firstTech && firstTech[0].trim() === 'Web')
+            firstTech = techRe.exec(name);
         if (firstTech)
             techStart = firstTech.index;
     }
     var title = (techStart > 0 ? name.slice(0, techStart) : name).trim();
     var tech = techStart > 0 ? name.slice(techStart).trim() : '';
     // Scene tags right before the technical part belong to it.
-    var tag = title.match(TAG_WORD);
+    var tag = findTag(title);
     while (tag && techStart > 0) {
         tech = "".concat(tag[0].trim(), " ").concat(tech);
         title = title.slice(0, tag.index).trim();
-        tag = title.match(TAG_WORD);
+        tag = findTag(title);
     }
     // Release group: after the last " - " inside the bracket, as "-GROUP" at the very end, or as " -GROUP" stuck to
     // the end of the title. Avoid splitting hyphenated audio tags like "DTS-X-GRP" into group "X-GRP".
     var techForGroup = tech.replace(/\bDTS-(?:X|HD(?:-(?:MA|HRA))?)\b/gi, function (m) { return m.replace(/-/g, ' '); });
+    var hasOtherGroup = false;
     var inBracket = tech.match(/ - ([^()[\]]+)[)\]]/);
     var trailing = techForGroup.match(/-([A-Za-z0-9][\w.-]*)$/);
     var stuck = title.match(/\s-([^\s()-][^()]*)$/);
     if (inBracket) {
         var candidate = inBracket[1].trim().replace(new RegExp("^(?:(?:".concat(TECH_WORDS, ")-)+"), 'i'), '');
-        if (isGroup(candidate))
+        if (isGroup(candidate)) {
             group = candidate;
+            hasOtherGroup = true;
+        }
         tech = tech.replace(inBracket[0], ')');
     }
     else if (trailing && isGroup(trailing[1])) {
         group = trailing[1];
+        hasOtherGroup = true;
         tech = tech.slice(0, trailing.index);
     }
     else if (stuck && isGroup(stuck[1].trim()) && techStart > 0) {
         group = stuck[1].trim();
+        hasOtherGroup = true;
         title = title.slice(0, stuck.index).trim();
     }
+    // With a group at the end too, the first bracket is part of the title: "[Title] 3 Subtitle (2020) (1080p - GROUP)"
+    if (leading && hasOtherGroup && !leadingIsTech)
+        title = "[".concat(leading[1], "]").concat(leading[2] ? ' ' : '').concat(title);
     return { title: title, tech: tech, group: group };
 };
+var MEDIA_ID = /\s*(?:\{(?:imdb|tmdb|tvdb)(?:id)?-\w+\}|\[(?:imdb|tmdb|tvdb)(?:id)?-\w+\])/gi;
 // Characters some filesystems don't allow are left out, unless the current name already has them, "Title:sub"
 var fillTemplate = function (template, values, currentName) {
     var out = template.replace(/\$\{(\w+)\}/g, function (match, key) { return (key in values ? values[key] : match); });
@@ -405,18 +429,28 @@ var buildCleanName = function (fileObj, opts) {
         else
             videoCodecTag = generic;
     }
-    var probeBlob = JSON.stringify(fileObj.ffProbeData || {}).toLowerCase();
+    // An SDR file can still have HDR in its name or leftover Dolby Vision data from before a transcode. bt2020-10 is not
+    // counted as SDR because some Dolby Vision 8.4 files use it.
+    var transfer = String((videoStream === null || videoStream === void 0 ? void 0 : videoStream.color_transfer) || '').toLowerCase().replace('unknown', '');
+    var isSdr = !!transfer && !['smpte2084', 'arib-std-b67', 'bt2020-10'].includes(transfer);
+    var nameHasHdr10Plus = /\bHDR10\+(?!\w)/i.test(stem);
+    var mediaInfoText = JSON.stringify(fileObj.mediaInfo || {});
     var hdrTag = '';
     if (videoStream) {
-        var transfer = String(videoStream.color_transfer || '').toLowerCase();
         var sideDataList_1 = Array.isArray(videoStream.side_data_list) ? videoStream.side_data_list : [];
         var sideHas = function (text) { return sideDataList_1
             .some(function (s) { return String(s.side_data_type || '').toLowerCase().includes(text); }); };
-        var hasDV = sideHas('dovi') || sideHas('dolby') || /\bDV\b/.test(fileNameOld)
-            || probeBlob.includes('dovi') || probeBlob.includes('dolby vision');
-        var hasHDR10Plus = sideHas('hdr10+ dynamic metadata');
-        var hasHDR10 = transfer === 'smpte2084'
-            || (!!fileObj.mediaInfo && JSON.stringify(fileObj.mediaInfo).includes('HDR10'));
+        var hasHDR10 = !isSdr && (transfer === 'smpte2084'
+            || mediaInfoText.includes('HDR10') || mediaInfoText.includes('SMPTE ST 2094 App 4'));
+        // Compatibility id 2 is Dolby Vision with an SDR base layer (profile 8.2)
+        var hasDV = isSdr ? sideDataList_1.some(function (s) { return s.dv_bl_signal_compatibility_id === 2; })
+            : sideHas('dovi') || sideHas('dolby') || /dovi|dolby vision/i.test(JSON.stringify(videoStream))
+                || ((!!transfer || hasHDR10) && /\bDV\b/.test(stem));
+        // ffprobe only shows HDR10+ on frames, not on the stream. MediaInfo does show it, so the filename only counts when
+        // MediaInfo has no HDR details.
+        var hasHDR10Plus = !isSdr && (/HDR10\+|SMPTE ST 2094 App 4/.test(mediaInfoText)
+            || sideHas('hdr10+ dynamic metadata')
+            || (hasHDR10 && nameHasHdr10Plus && !mediaInfoText.includes('HDR_Format')));
         var hasHLG = transfer === 'arib-std-b67';
         if (hasDV && hasHDR10Plus)
             hdrTag = 'HDR10+ DV';
@@ -431,13 +465,13 @@ var buildCleanName = function (fileObj, opts) {
         else if (hasHLG)
             hdrTag = 'HLG';
     }
-    if (!hdrTag) {
-        if (/\bHDR10\+\b/i.test(stem))
+    if (!hdrTag && !isSdr) {
+        if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+(?!\w)/i.test(stem))
+            hdrTag = 'HDR10+ DV';
+        else if (nameHasHdr10Plus)
             hdrTag = 'HDR10+';
         else if (/\bHDR10\s+DV\b|\bDV\s+HDR10\b/i.test(stem))
             hdrTag = 'HDR10 DV';
-        else if (/\bHDR10\+\s+DV\b|\bDV\s+HDR10\+\b/i.test(stem))
-            hdrTag = 'HDR10+ DV';
         else if (/\bHDR10\b/i.test(stem))
             hdrTag = 'HDR10';
         else if (/\bDolby\s*Vision\b/i.test(stem))
@@ -532,10 +566,24 @@ var buildCleanName = function (fileObj, opts) {
         }
         name = beforeYear;
     }
+    // Media server IDs like "{imdb-tt1234567}" and "[tmdbid-123]" stay right after the year
+    var idTag = '';
+    if (year && opts.template.includes('(${year})')) {
+        var ids = afterYear.match(MEDIA_ID) || [];
+        idTag = ids.map(function (id) { return id.trim(); }).join(' ');
+        afterYear = afterYear.replace(MEDIA_ID, ' ').trim();
+    }
     var templateUsesEdition = opts.template.includes('${edition}');
     var editionTag = '';
+    // "{edition-Final Cut}" is how Plex and Radarr write any edition, "{Final Cut}" is how the default template does
+    var bracedEdition = afterYear.match(/\{(?:edition-)?([^{}]+)\}/i);
     var postYearEdition = afterYear.match(EDITION) || afterYear.match(/(?<=^|[([{]\s*)Extended(?=$|\s*[)\]}])/i);
-    if (postYearEdition) {
+    if (bracedEdition) {
+        editionTag = bracedEdition[1].trim();
+        afterYear = afterYear.replace(bracedEdition[0], templateUsesEdition ? ' ' : " ".concat(editionTag, " "))
+            .replace(/\s+/g, ' ').trim();
+    }
+    else if (postYearEdition) {
         editionTag = postYearEdition[0].replace(/\s+/g, ' ').trim();
         if (templateUsesEdition) {
             var escEdition = postYearEdition[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -596,8 +644,10 @@ var buildCleanName = function (fileObj, opts) {
     var resMatch = tech.match(/\b(480p|576p|720p|1080p|1440p|2160p)\b/i);
     var resolution = resMatch ? resMatch[1] : (resMap[fileObj.video_resolution || ''] || '');
     var sourceResolution = sourceTag && resolution ? "".concat(sourceTag, "-").concat(resolution) : sourceTag || resolution;
-    return fillTemplate(opts.template, {
+    var template = idTag ? opts.template.replace('(${year})', '(${year}) ${idTag}') : opts.template;
+    return fillTemplate(template, {
         title: name,
+        idTag: idTag,
         year: year,
         version: episode ? '' : versionTag,
         notes: notes,
@@ -615,13 +665,11 @@ var buildCleanName = function (fileObj, opts) {
 };
 exports.buildCleanName = buildCleanName;
 var sniffEncoder = function (filePath) {
+    var fd = -1;
     try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        var fs = require('fs');
-        var fd = fs.openSync(filePath, 'r');
+        fd = (0, fs_1.openSync)(filePath, 'r');
         var buf = Buffer.alloc(32 * 1024 * 1024);
-        var n = fs.readSync(fd, buf, 0, buf.length, 0);
-        fs.closeSync(fd);
+        var n = (0, fs_1.readSync)(fd, buf, 0, buf.length, 0);
         var b = buf.subarray(0, n);
         if (b.includes('x265 (build'))
             return 'x265';
@@ -631,6 +679,10 @@ var sniffEncoder = function (filePath) {
     }
     catch (err) {
         return 'unreadable';
+    }
+    finally {
+        if (fd !== -1)
+            (0, fs_1.closeSync)(fd);
     }
 };
 // A name that only differs in case is the same file on a case-insensitive filesystem
