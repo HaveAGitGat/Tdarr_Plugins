@@ -4,7 +4,7 @@ exports.plugin = exports.details = void 0;
 /* eslint no-plusplus: ["error", { "allowForLoopAfterthoughts": true }] */
 var details = function () { return ({
     name: 'Check Video Resolution',
-    description: 'Check if video is 480p,576p,720p,1080p,1440p,4KUHD,DCI4K,8KUHD,Other',
+    description: "Check if video is 480p,576p,720p,1080p,1440p,4KUHD,DCI4K,8KUHD,Other\n\n  Note: The resolution shorthands don't correspond directly to the video's height, but rather the values set in Tdarr Options > Resolution Boundaries.\n\n  Both width and height are checked, meaning that a video with 480px height or less can still be considered non-480p if the width exceeds the configured 'Width Max'.\n  ",
     style: {
         borderColor: 'orange',
     },
