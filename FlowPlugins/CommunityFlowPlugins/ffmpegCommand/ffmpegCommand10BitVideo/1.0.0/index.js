@@ -24,6 +24,7 @@ var details = function () { return ({
     ],
 }); };
 exports.details = details;
+var outputsQsvFrames = function (inputArgs) { return inputArgs.some(function (row, index) { return (row === '-hwaccel_output_format' && inputArgs[index + 1] === 'qsv'); }); };
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) {
     var lib = require('../../../../../methods/lib')();
@@ -37,13 +38,15 @@ var plugin = function (args) {
             // SVT-AV1 has no main10 profile; -profile:v main10 is parsed as AV1 Profile 2 (4:2:2)
             // and rejects 4:2:0 10-bit input. 10-bit is conveyed via pix_fmt alone.
             if (!isLibsvtav1) {
-                // av1_qsv only accepts main, which already covers 10-bit 4:2:0 in AV1
-                var isAv1Qsv = stream.outputArgs.some(function (row) { return String(row).includes('av1_qsv'); });
-                stream.outputArgs.push('-profile:v:{outputTypeIndex}', isAv1Qsv ? 'main' : 'main10');
+                // av1_qsv and av1_amf only accept main, which already covers 10-bit 4:2:0 in AV1
+                var usesMainProfile = stream.outputArgs.some(function (row) { return /av1_(qsv|amf)/.test(String(row)); });
+                stream.outputArgs.push('-profile:v:{outputTypeIndex}', usesMainProfile ? 'main' : 'main10');
             }
             var isQsv = stream.outputArgs.some(function (row) { return row.includes('qsv'); });
-            var hwDecoding = args.variables.ffmpegCommand.hardwareDecoding === true;
-            if (isQsv && hwDecoding) {
+            // scale_qsv only accepts QSV frames, so check that the input arguments output them
+            var hasQsvFrames = outputsQsvFrames(stream.inputArgs)
+                || outputsQsvFrames(args.variables.ffmpegCommand.overallInputArguments);
+            if (isQsv && hasQsvFrames) {
                 stream.outputArgs.push('-vf', 'scale_qsv=format=p010le');
             }
             else if (isLibsvtav1) {

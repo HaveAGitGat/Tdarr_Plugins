@@ -5,6 +5,8 @@ import { IpluginInputArgs, IffmpegCommandStream } from
 
 const sampleH264 = require('../../../../../sampleData/media/sampleH264_1.json');
 
+const qsvInputArgs = ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'];
+
 describe('ffmpegCommand10BitVideo Plugin', () => {
   let baseArgs: IpluginInputArgs;
 
@@ -129,6 +131,7 @@ describe('ffmpegCommand10BitVideo Plugin', () => {
     });
 
     it('should use scale_qsv filter when QSV encoder and hardware decoding are both enabled', () => {
+      baseArgs.variables.ffmpegCommand.streams[0].inputArgs = [...qsvInputArgs];
       baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', 'h264_qsv'];
       baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
 
@@ -163,24 +166,73 @@ describe('ffmpegCommand10BitVideo Plugin', () => {
       expect(videoStream?.outputArgs).toContain('p010le');
     });
 
-    it('should use scale_qsv for all QSV encoder variants when hardware decoding is enabled', () => {
-      const qsvEncoders = ['h264_qsv', 'hevc_qsv', 'av1_qsv'];
+    it.each([
+      ['h264_qsv', 'main10'],
+      ['hevc_qsv', 'main10'],
+      ['av1_qsv', 'main'],
+    ])('should use scale_qsv for %s when frames are decoded to QSV surfaces', (encoder, profile) => {
+      baseArgs.variables.ffmpegCommand.streams[0].inputArgs = [...qsvInputArgs];
+      baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', encoder];
+      baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
 
-      qsvEncoders.forEach((encoder) => {
-        baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', encoder];
-        baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
+      const result = plugin(baseArgs);
 
-        const result = plugin(baseArgs);
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
+        '-c:v', encoder,
+        '-profile:v:{outputTypeIndex}', profile,
+        '-vf', 'scale_qsv=format=p010le',
+      ]);
+    });
 
-        const videoStream = result.variables.ffmpegCommand.streams.find(
-          (stream: IffmpegCommandStream) => stream.codec_type === 'video',
-        );
+    it('should use pix_fmt for av1_qsv when hardware decoding is on without QSV input arguments', () => {
+      baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', 'av1_qsv'];
+      baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
 
-        expect(videoStream?.outputArgs).toContain('-profile:v:{outputTypeIndex}');
-        expect(videoStream?.outputArgs).toContain(encoder === 'av1_qsv' ? 'main' : 'main10');
-        expect(videoStream?.outputArgs).toContain('-vf');
-        expect(videoStream?.outputArgs).toContain('scale_qsv=format=p010le');
-      });
+      const result = plugin(baseArgs);
+
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
+        '-c:v', 'av1_qsv',
+        '-profile:v:{outputTypeIndex}', 'main',
+        '-pix_fmt:v:{outputTypeIndex}', 'p010le',
+      ]);
+    });
+
+    it('should use scale_qsv when the QSV input arguments come from Custom Arguments', () => {
+      baseArgs.variables.ffmpegCommand.overallInputArguments = [...qsvInputArgs];
+      baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', 'av1_qsv'];
+
+      const result = plugin(baseArgs);
+
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).toContain('scale_qsv=format=p010le');
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).not.toContain('-pix_fmt:v:{outputTypeIndex}');
+    });
+
+    it('should not use scale_qsv when frames are decoded to another hardware format', () => {
+      baseArgs.variables.ffmpegCommand.streams[0].inputArgs = [
+        '-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi',
+      ];
+      baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', 'av1_qsv'];
+      baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
+
+      const result = plugin(baseArgs);
+
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).not.toContain('scale_qsv=format=p010le');
+    });
+
+    it.each([
+      ['av1_amf', 'main'],
+      ['hevc_amf', 'main10'],
+    ])('should use a profile that %s accepts', (encoder, profile) => {
+      baseArgs.variables.ffmpegCommand.streams[0].outputArgs = ['-c:v', encoder];
+      baseArgs.variables.ffmpegCommand.hardwareDecoding = true;
+
+      const result = plugin(baseArgs);
+
+      expect(result.variables.ffmpegCommand.streams[0].outputArgs).toEqual([
+        '-c:v', encoder,
+        '-profile:v:{outputTypeIndex}', profile,
+        '-pix_fmt:v:{outputTypeIndex}', 'p010le',
+      ]);
     });
   });
 
