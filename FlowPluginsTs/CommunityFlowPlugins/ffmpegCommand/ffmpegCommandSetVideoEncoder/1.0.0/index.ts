@@ -85,7 +85,38 @@ const details = (): IpluginDetails => ({
       },
       tooltip: 'FFmpeg preset. Auto-converts for GPU encoders: NVENC uses p1-p7,'
         + ' AMF uses quality/balanced/speed, QSV uses CPU names (superfast/ultrafast become veryfast).'
-        + ' Ignored for VAAPI/rkmpp/videotoolbox and CPU AV1.',
+        + ' Ignored for VAAPI/rkmpp/videotoolbox.',
+    },
+    {
+      label: 'Enable Preset for AV1 GPU Encoders',
+      name: 'av1HardwarePreset',
+      type: 'boolean',
+      defaultValue: 'false',
+      inputUI: {
+        type: 'switch',
+        displayConditions: {
+          logic: 'AND',
+          sets: [
+            {
+              logic: 'AND',
+              inputs: [
+                {
+                  name: 'ffmpegPresetEnabled',
+                  value: 'true',
+                  condition: '===',
+                },
+                {
+                  name: 'outputCodec',
+                  value: 'av1',
+                  condition: '===',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      tooltip: 'Apply the FFmpeg preset to AV1 GPU encoders. When off, no preset is set for AV1. CPU AV1 encoding'
+        + ' never uses the preset',
     },
     {
       label: 'Enable FFmpeg Quality',
@@ -95,10 +126,10 @@ const details = (): IpluginDetails => ({
       inputUI: {
         type: 'switch',
       },
-      tooltip: 'Specify whether to set crf (or qp for GPU encoding, global_quality for QSV)',
+      tooltip: 'Specify whether to set crf (or qp for GPU encoding)',
     },
     {
-      label: 'Use separate QSV global_quality value',
+      label: 'Enable QSV global_quality',
       name: 'qsvGlobalQuality',
       type: 'boolean',
       defaultValue: 'false',
@@ -111,8 +142,23 @@ const details = (): IpluginDetails => ({
               logic: 'AND',
               inputs: [
                 {
+                  name: 'ffmpegQualityEnabled',
+                  value: 'true',
+                  condition: '===',
+                },
+              ],
+            },
+            {
+              logic: 'OR',
+              inputs: [
+                {
                   name: 'hardwareType',
                   value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
                   condition: '===',
                 },
               ],
@@ -120,9 +166,10 @@ const details = (): IpluginDetails => ({
           ],
         },
       },
-      tooltip:
-        'QSV encoders always use -global_quality because they have no -qp option.'
-        + ' Enable to use the QSV Global Quality value below instead of the FFmpeg Quality value',
+      tooltip: 'Use -global_quality with the QSV Global Quality value for all QSV encoders. When off, hevc_qsv uses'
+        + ' -global_quality with the FFmpeg Quality value, while h264_qsv and av1_qsv get -qp, which they do'
+        + ' not support, so FFmpeg uses its default quality. With Hardware Type auto, only applies if a QSV'
+        + ' encoder is selected.',
     },
     {
       label: 'FFmpeg Quality',
@@ -147,7 +194,7 @@ const details = (): IpluginDetails => ({
           ],
         },
       },
-      tooltip: 'Specify ffmpeg quality crf (or qp for GPU encoding, global_quality for QSV)',
+      tooltip: 'Specify ffmpeg quality crf (or qp for GPU encoding)',
     },
     {
       label: 'QSV Global Quality',
@@ -167,13 +214,28 @@ const details = (): IpluginDetails => ({
               logic: 'AND',
               inputs: [
                 {
-                  name: 'qsvGlobalQuality',
+                  name: 'ffmpegQualityEnabled',
                   value: 'true',
                   condition: '===',
                 },
                 {
+                  name: 'qsvGlobalQuality',
+                  value: 'true',
+                  condition: '===',
+                },
+              ],
+            },
+            {
+              logic: 'OR',
+              inputs: [
+                {
                   name: 'hardwareType',
                   value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
                   condition: '===',
                 },
               ],
@@ -181,8 +243,7 @@ const details = (): IpluginDetails => ({
           ],
         },
       },
-      tooltip:
-        'The global_quality value for QSV encoders. Lower is higher quality',
+      tooltip: 'The global_quality value for QSV encoders. Lower is higher quality',
     },
     {
       label: 'QSV Look Ahead',
@@ -198,8 +259,23 @@ const details = (): IpluginDetails => ({
               logic: 'AND',
               inputs: [
                 {
+                  name: 'outputCodec',
+                  value: 'h264',
+                  condition: '===',
+                },
+              ],
+            },
+            {
+              logic: 'OR',
+              inputs: [
+                {
                   name: 'hardwareType',
                   value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
                   condition: '===',
                 },
               ],
@@ -207,9 +283,8 @@ const details = (): IpluginDetails => ({
           ],
         },
       },
-      tooltip:
-        'Enable QSV look ahead. H264 uses -look_ahead 1. HEVC and AV1 have no look_ahead option and only use'
-        + ' the look ahead depth',
+      tooltip: 'Enable QSV look ahead for H264. HEVC and AV1 use QSV Extended Bitrate Control with a look ahead'
+        + ' depth instead. With Hardware Type auto, only applies if a QSV encoder is selected.',
     },
     {
       label: 'QSV Extended Bitrate Control',
@@ -222,11 +297,16 @@ const details = (): IpluginDetails => ({
           logic: 'AND',
           sets: [
             {
-              logic: 'AND',
+              logic: 'OR',
               inputs: [
                 {
                   name: 'hardwareType',
                   value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
                   condition: '===',
                 },
               ],
@@ -234,8 +314,8 @@ const details = (): IpluginDetails => ({
           ],
         },
       },
-      tooltip:
-        'Enable QSV extbrc. Required for look_ahead_depth on supported QSV encoders',
+      tooltip: 'Enable QSV extbrc. HEVC and AV1 need this for look ahead depth. With Hardware Type auto, only'
+        + ' applies if a QSV encoder is selected.',
     },
     {
       label: 'QSV Look Ahead Depth',
@@ -252,13 +332,8 @@ const details = (): IpluginDetails => ({
           logic: 'AND',
           sets: [
             {
-              logic: 'AND',
+              logic: 'OR',
               inputs: [
-                {
-                  name: 'hardwareType',
-                  value: 'qsv',
-                  condition: '===',
-                },
                 {
                   name: 'qsvLookAhead',
                   value: 'true',
@@ -271,12 +346,27 @@ const details = (): IpluginDetails => ({
                 },
               ],
             },
+            {
+              logic: 'OR',
+              inputs: [
+                {
+                  name: 'hardwareType',
+                  value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
+                  condition: '===',
+                },
+              ],
+            },
           ],
         },
       },
-      tooltip:
-        'Set QSV look_ahead_depth when look_ahead and extbrc are enabled.'
-        + ' For HEVC and AV1, FFmpeg only applies this in bitrate modes (-b:v), not with global_quality',
+      tooltip: 'Number of frames to look ahead, 0 to use the default. HEVC and AV1 need QSV Extended Bitrate'
+        + ' Control, and FFmpeg only uses the depth with a bitrate set (-b:v), not with a quality value. H264'
+        + ' can use QSV Look Ahead instead, which works with global_quality',
     },
     {
       label: 'Hardware Encoding',
@@ -317,6 +407,53 @@ const details = (): IpluginDetails => ({
       tooltip: 'Specify whether to use hardware decoding if available',
     },
     {
+      label: 'Enable AV1 QSV Hardware Decoding',
+      name: 'av1QsvHardwareDecoding',
+      type: 'boolean',
+      defaultValue: 'false',
+      inputUI: {
+        type: 'switch',
+        displayConditions: {
+          logic: 'AND',
+          sets: [
+            {
+              logic: 'AND',
+              inputs: [
+                {
+                  name: 'hardwareDecoding',
+                  value: 'true',
+                  condition: '===',
+                },
+                {
+                  name: 'outputCodec',
+                  value: 'av1',
+                  condition: '===',
+                },
+              ],
+            },
+            {
+              logic: 'OR',
+              inputs: [
+                {
+                  name: 'hardwareType',
+                  value: 'qsv',
+                  condition: '===',
+                },
+                {
+                  name: 'hardwareType',
+                  value: 'auto',
+                  condition: '===',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      tooltip: 'Decode on the GPU and keep frames there when encoding with av1_qsv. Software filters, such as those'
+        + ' in the HDR to SDR plugin, do not work with this enabled. With Hardware Type auto, only applies if'
+        + ' a QSV encoder is selected.',
+    },
+    {
       label: 'Force Encoding',
       name: 'forceEncoding',
       type: 'boolean',
@@ -355,13 +492,15 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
       const { ffmpegPresetEnabled, ffmpegQualityEnabled } = args.inputs;
       const ffmpegPreset = String(args.inputs.ffmpegPreset);
       const ffmpegQuality = String(args.inputs.ffmpegQuality);
+      const av1HardwarePreset = args.inputs.av1HardwarePreset === true;
       const qsvGlobalQuality = args.inputs.qsvGlobalQuality === true;
       const qsvGlobalQualityValue = String(args.inputs.qsvGlobalQualityValue);
       const qsvLookAhead = args.inputs.qsvLookAhead === true;
       const qsvExtBrc = args.inputs.qsvExtBrc === true;
       const qsvLookAheadDepth = Number(args.inputs.qsvLookAheadDepth);
+      const av1QsvHardwareDecoding = args.inputs.av1QsvHardwareDecoding === true;
       const forceEncoding = args.inputs.forceEncoding === true;
-      const hardwareEncoding = args.inputs.hardwareEncoding === true;
+      const hardwarEncoding = args.inputs.hardwareEncoding === true;
 
       if (
         forceEncoding
@@ -372,7 +511,7 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
         // eslint-disable-next-line no-await-in-loop
         const encoderProperties = await getEncoder({
           targetCodec,
-          hardwareEncoding,
+          hardwareEncoding: hardwarEncoding,
           hardwareType,
           args,
         });
@@ -383,12 +522,10 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
 
         if (ffmpegQualityEnabled) {
           if (encoderProperties.isGpu) {
-            if (isQsv) {
-              // QSV encoders have no -qp option. FFmpeg ignores it and falls back to a fixed default QP.
-              stream.outputArgs.push(
-                '-global_quality',
-                qsvGlobalQuality ? qsvGlobalQualityValue : ffmpegQuality,
-              );
+            if (isQsv && qsvGlobalQuality) {
+              stream.outputArgs.push('-global_quality', qsvGlobalQualityValue);
+            } else if (encoderProperties.encoder === 'hevc_qsv') {
+              stream.outputArgs.push('-global_quality', ffmpegQuality);
             } else {
               stream.outputArgs.push('-qp', ffmpegQuality);
             }
@@ -398,37 +535,33 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
         }
 
         if (isQsv) {
+          // Only h264_qsv has a look_ahead option
+          const useLookAhead = qsvLookAhead && encoderProperties.encoder === 'h264_qsv';
+
           if (qsvExtBrc) {
             stream.outputArgs.push('-extbrc', '1');
           }
 
-          if (qsvLookAhead) {
-            const isH264Qsv = encoderProperties.encoder === 'h264_qsv';
+          if (useLookAhead) {
+            stream.outputArgs.push('-look_ahead', '1');
+          }
 
-            // Only h264_qsv has a look_ahead option, hevc_qsv and av1_qsv just use look_ahead_depth
-            if (isH264Qsv) {
-              stream.outputArgs.push('-look_ahead', '1');
-            }
+          if ((useLookAhead || qsvExtBrc) && qsvLookAheadDepth > 0) {
+            stream.outputArgs.push('-look_ahead_depth', String(qsvLookAheadDepth));
 
-            if (qsvExtBrc && qsvLookAheadDepth > 0) {
-              stream.outputArgs.push(
-                '-look_ahead_depth',
-                String(qsvLookAheadDepth),
+            if (!useLookAhead && ffmpegQualityEnabled) {
+              args.jobLog(
+                `${encoderProperties.encoder} only uses look_ahead_depth with a bitrate.`
+                + ' Disable FFmpeg Quality and set a bitrate to use it',
               );
-
-              if (!isH264Qsv && ffmpegQualityEnabled) {
-                args.jobLog(
-                  `${encoderProperties.encoder} ignores look_ahead_depth when global_quality is set.`
-                  + ' Disable FFmpeg Quality and set a bitrate to use look ahead',
-                );
-              }
             }
           }
         }
 
         if (ffmpegPresetEnabled) {
           // libsvtav1 only accepts numeric presets
-          if (ffmpegPreset && encoderProperties.encoder !== 'libsvtav1') {
+          const presetAllowed = targetCodec !== 'av1' || (encoderProperties.isGpu && av1HardwarePreset);
+          if (presetAllowed && ffmpegPreset) {
             let presetToUse: string | null = ffmpegPreset;
             // Convert CPU preset names to GPU-specific presets for hardware encoders
             if (encoderProperties.isGpu) {
@@ -476,6 +609,10 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
 
         if (hardwareDecoding) {
           stream.inputArgs.push(...encoderProperties.inputArgs);
+
+          if (av1QsvHardwareDecoding && encoderProperties.encoder === 'av1_qsv') {
+            stream.inputArgs.push('-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv');
+          }
         }
 
         if (encoderProperties.outputArgs) {
