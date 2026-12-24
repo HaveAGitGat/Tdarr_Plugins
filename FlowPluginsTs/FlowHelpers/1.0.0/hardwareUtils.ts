@@ -106,6 +106,7 @@ interface IgpuEncoder {
   enabled: boolean,
 
   inputArgs: string[],
+  probeInputArgs?: string[],
   outputArgs: string[],
   filter: string,
 }
@@ -259,6 +260,7 @@ export const getEncoder = async ({
           '-hwaccel_output_format',
           'qsv',
         ],
+        probeInputArgs: ['-hwaccel', 'qsv'],
         outputArgs: [],
         filter: '',
       },
@@ -307,6 +309,7 @@ export const getEncoder = async ({
           '-hwaccel_output_format',
           'qsv',
         ],
+        probeInputArgs: ['-hwaccel', 'qsv'],
         outputArgs: [],
         filter: '',
       },
@@ -349,7 +352,13 @@ export const getEncoder = async ({
       {
         encoder: 'av1_qsv',
         enabled: false,
-        inputArgs: [],
+        inputArgs: [
+          '-hwaccel',
+          'qsv',
+          '-hwaccel_output_format',
+          'qsv',
+        ],
+        probeInputArgs: ['-hwaccel', 'qsv'],
         outputArgs: [],
         filter: '',
       },
@@ -386,7 +395,7 @@ export const getEncoder = async ({
       gpuEncoder.enabled = await hasEncoder({
         ffmpegPath: args.ffmpegPath,
         encoder: gpuEncoder.encoder,
-        inputArgs: gpuEncoder.inputArgs,
+        inputArgs: gpuEncoder.probeInputArgs || gpuEncoder.inputArgs,
         outputArgs: gpuEncoder.outputArgs,
         filter: gpuEncoder.filter,
         args,

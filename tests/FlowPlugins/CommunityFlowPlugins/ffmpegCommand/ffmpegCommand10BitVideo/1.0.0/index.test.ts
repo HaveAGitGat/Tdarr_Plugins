@@ -177,7 +177,7 @@ describe('ffmpegCommand10BitVideo Plugin', () => {
         );
 
         expect(videoStream?.outputArgs).toContain('-profile:v:{outputTypeIndex}');
-        expect(videoStream?.outputArgs).toContain('main10');
+        expect(videoStream?.outputArgs).toContain(encoder === 'av1_qsv' ? 'main' : 'main10');
         expect(videoStream?.outputArgs).toContain('-vf');
         expect(videoStream?.outputArgs).toContain('scale_qsv=format=p010le');
       });

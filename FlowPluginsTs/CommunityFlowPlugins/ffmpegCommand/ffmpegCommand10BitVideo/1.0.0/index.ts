@@ -43,7 +43,9 @@ const plugin = (args:IpluginInputArgs):IpluginOutputArgs => {
       // SVT-AV1 has no main10 profile; -profile:v main10 is parsed as AV1 Profile 2 (4:2:2)
       // and rejects 4:2:0 10-bit input. 10-bit is conveyed via pix_fmt alone.
       if (!isLibsvtav1) {
-        stream.outputArgs.push('-profile:v:{outputTypeIndex}', 'main10');
+        // av1_qsv only accepts main, which already covers 10-bit 4:2:0 in AV1
+        const isAv1Qsv = stream.outputArgs.some((row) => String(row).includes('av1_qsv'));
+        stream.outputArgs.push('-profile:v:{outputTypeIndex}', isAv1Qsv ? 'main' : 'main10');
       }
 
       const isQsv = stream.outputArgs.some((row) => row.includes('qsv'));

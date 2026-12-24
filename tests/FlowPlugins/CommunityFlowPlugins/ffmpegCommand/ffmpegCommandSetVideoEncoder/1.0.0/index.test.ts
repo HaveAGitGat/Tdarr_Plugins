@@ -253,6 +253,227 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
         args: baseArgs,
       });
     });
+
+    it('should use QSV global_quality when enabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.qsvGlobalQuality = true;
+      baseArgs.inputs.qsvGlobalQualityValue = '19';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'hevc_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('-global_quality');
+      expect(videoStream.outputArgs).toContain('19');
+      expect(videoStream.outputArgs).not.toContain('-qp');
+    });
+
+    it('should use QSV global_quality for H264 QSV when enabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.outputCodec = 'h264';
+      baseArgs.inputs.qsvGlobalQuality = true;
+      baseArgs.inputs.qsvGlobalQualityValue = '21';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'h264_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('h264_qsv');
+      expect(videoStream.outputArgs).toContain('-global_quality');
+      expect(videoStream.outputArgs).toContain('21');
+      expect(videoStream.outputArgs).not.toContain('-qp');
+    });
+
+    it('should use QSV global_quality for AV1 QSV when enabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.outputCodec = 'av1';
+      baseArgs.inputs.qsvGlobalQuality = true;
+      baseArgs.inputs.qsvGlobalQualityValue = '20';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'av1_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('av1_qsv');
+      expect(videoStream.outputArgs).toContain('-global_quality');
+      expect(videoStream.outputArgs).toContain('20');
+      expect(videoStream.outputArgs).not.toContain('-qp');
+    });
+
+    it('should apply only look_ahead_depth for HEVC QSV when look ahead is enabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.qsvLookAhead = true;
+      baseArgs.inputs.qsvExtBrc = true;
+      baseArgs.inputs.qsvLookAheadDepth = '40';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'hevc_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('-extbrc');
+      expect(videoStream.outputArgs).toContain('1');
+      expect(videoStream.outputArgs).not.toContain('-look_ahead');
+      expect(videoStream.outputArgs).toContain('-look_ahead_depth');
+      expect(videoStream.outputArgs).toContain('40');
+    });
+
+    it('should apply QSV extbrc without requiring look_ahead', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.qsvExtBrc = true;
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'hevc_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('-extbrc');
+      expect(videoStream.outputArgs).toContain('1');
+      expect(videoStream.outputArgs).not.toContain('-look_ahead');
+      expect(videoStream.outputArgs).not.toContain('-look_ahead_depth');
+    });
+
+    it('should not apply QSV look_ahead_depth when look_ahead is disabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.qsvLookAhead = false;
+      baseArgs.inputs.qsvExtBrc = true;
+      baseArgs.inputs.qsvLookAheadDepth = '40';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'hevc_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).not.toContain('-look_ahead');
+      expect(videoStream.outputArgs).not.toContain('-look_ahead_depth');
+      expect(videoStream.outputArgs).not.toContain('40');
+    });
+
+    it('should not apply QSV look_ahead_depth when extbrc is disabled', async () => {
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.qsvLookAhead = true;
+      baseArgs.inputs.qsvExtBrc = false;
+      baseArgs.inputs.qsvLookAheadDepth = '40';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'h264_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('-look_ahead');
+      expect(videoStream.outputArgs).toContain('1');
+      expect(videoStream.outputArgs).not.toContain('-extbrc');
+      expect(videoStream.outputArgs).not.toContain('-look_ahead_depth');
+      expect(videoStream.outputArgs).not.toContain('40');
+    });
+  });
+
+  describe('QSV options accepted by FFmpeg', () => {
+    const mockQsv = (encoder: string) => mockGetEncoder.mockResolvedValue({
+      encoder,
+      inputArgs: [],
+      outputArgs: [],
+      isGpu: true,
+      enabledDevices: [],
+    });
+
+    it.each(['hevc_qsv', 'h264_qsv', 'av1_qsv'])('should never send -qp to %s', async (encoder) => {
+      mockQsv(encoder);
+
+      const result = await plugin(baseArgs);
+
+      const { outputArgs } = result.variables.ffmpegCommand.streams[0];
+      expect(outputArgs).not.toContain('-qp');
+      expect(outputArgs[outputArgs.indexOf('-global_quality') + 1]).toBe('25');
+    });
+
+    it.each([
+      ['h264_qsv', true],
+      ['hevc_qsv', false],
+      ['av1_qsv', false],
+    ])('should only send -look_ahead to encoders that have it: %s', async (encoder, expected) => {
+      baseArgs.inputs.qsvLookAhead = true;
+      baseArgs.inputs.qsvExtBrc = true;
+      baseArgs.inputs.qsvLookAheadDepth = '40';
+      mockQsv(encoder);
+
+      const result = await plugin(baseArgs);
+
+      const { outputArgs } = result.variables.ffmpegCommand.streams[0];
+      expect(outputArgs.includes('-look_ahead')).toBe(expected);
+      expect(outputArgs[outputArgs.indexOf('-look_ahead_depth') + 1]).toBe('40');
+    });
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])('should warn that AV1 look ahead depth is ignored, quality enabled: %s', async (quality, warns) => {
+      baseArgs.inputs.ffmpegQualityEnabled = quality;
+      baseArgs.inputs.qsvLookAhead = true;
+      baseArgs.inputs.qsvExtBrc = true;
+      baseArgs.inputs.qsvLookAheadDepth = '40';
+      const jobLog = jest.fn();
+      baseArgs.jobLog = jobLog;
+      mockQsv('av1_qsv');
+
+      await plugin(baseArgs);
+
+      const logged = jobLog.mock.calls.some(([text]) => String(text).includes('ignores look_ahead_depth'));
+      expect(logged).toBe(warns);
+    });
+
+    it.each([
+      ['ultrafast', 'veryfast'],
+      ['superfast', 'veryfast'],
+      ['veryfast', 'veryfast'],
+      ['slower', 'slower'],
+    ])('should convert preset %s to %s for av1_qsv', async (preset, expected) => {
+      baseArgs.inputs.ffmpegPreset = preset;
+      mockQsv('av1_qsv');
+
+      const result = await plugin(baseArgs);
+
+      const { outputArgs } = result.variables.ffmpegCommand.streams[0];
+      expect(outputArgs[outputArgs.indexOf('-preset') + 1]).toBe(expected);
+    });
   });
 
   describe('Quality and Preset Settings', () => {
@@ -276,7 +497,7 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       expect(videoStream.outputArgs).not.toContain('-preset');
     });
 
-    it('should not apply preset for av1 codec', async () => {
+    it('should not apply preset for software av1 codec', async () => {
       baseArgs.inputs.outputCodec = 'av1';
       mockGetEncoder.mockResolvedValue({
         encoder: 'libsvtav1',
@@ -290,6 +511,25 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
 
       const videoStream = result.variables.ffmpegCommand.streams[0];
       expect(videoStream.outputArgs).not.toContain('-preset');
+    });
+
+    it('should apply CPU-style preset directly for AV1 QSV encoders', async () => {
+      baseArgs.inputs.outputCodec = 'av1';
+      baseArgs.inputs.hardwareType = 'qsv';
+      baseArgs.inputs.ffmpegPreset = 'slow';
+      mockGetEncoder.mockResolvedValue({
+        encoder: 'av1_qsv',
+        inputArgs: ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'],
+        outputArgs: [],
+        isGpu: true,
+        enabledDevices: [],
+      });
+
+      const result = await plugin(baseArgs);
+
+      const videoStream = result.variables.ffmpegCommand.streams[0];
+      expect(videoStream.outputArgs).toContain('-preset');
+      expect(videoStream.outputArgs).toContain('slow');
     });
 
     it('should handle different preset values for CPU encoders', async () => {
