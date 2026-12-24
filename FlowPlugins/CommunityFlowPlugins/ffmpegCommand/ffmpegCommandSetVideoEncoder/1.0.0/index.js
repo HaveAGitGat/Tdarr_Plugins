@@ -439,53 +439,6 @@ var details = function () { return ({
             tooltip: 'Specify whether to use hardware decoding if available',
         },
         {
-            label: 'Enable AV1 QSV Hardware Decoding',
-            name: 'av1QsvHardwareDecoding',
-            type: 'boolean',
-            defaultValue: 'false',
-            inputUI: {
-                type: 'switch',
-                displayConditions: {
-                    logic: 'AND',
-                    sets: [
-                        {
-                            logic: 'AND',
-                            inputs: [
-                                {
-                                    name: 'hardwareDecoding',
-                                    value: 'true',
-                                    condition: '===',
-                                },
-                                {
-                                    name: 'outputCodec',
-                                    value: 'av1',
-                                    condition: '===',
-                                },
-                            ],
-                        },
-                        {
-                            logic: 'OR',
-                            inputs: [
-                                {
-                                    name: 'hardwareType',
-                                    value: 'qsv',
-                                    condition: '===',
-                                },
-                                {
-                                    name: 'hardwareType',
-                                    value: 'auto',
-                                    condition: '===',
-                                },
-                            ],
-                        },
-                    ],
-                },
-            },
-            tooltip: 'Decode on the GPU and keep frames there when encoding with av1_qsv. Software filters, such as those'
-                + ' in the HDR to SDR plugin, do not work with this enabled. With Hardware Type auto, only applies if'
-                + ' a QSV encoder is selected.',
-        },
-        {
             label: 'Force Encoding',
             name: 'forceEncoding',
             type: 'boolean',
@@ -506,7 +459,7 @@ var details = function () { return ({
 exports.details = details;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function () {
-    var lib, hardwareDecoding, hardwareType, i, stream, targetCodec, _a, ffmpegPresetEnabled, ffmpegQualityEnabled, ffmpegPreset, ffmpegQuality, av1HardwarePreset, qsvGlobalQuality, qsvGlobalQualityValue, qsvLookAhead, qsvExtBrc, qsvLookAheadDepth, av1QsvHardwareDecoding, forceEncoding, hardwarEncoding, encoderProperties, isQsv, useLookAhead, presetAllowed, presetToUse, nvencPresetMap, amfPresetMap;
+    var lib, hardwareDecoding, hardwareType, i, stream, targetCodec, _a, ffmpegPresetEnabled, ffmpegQualityEnabled, ffmpegPreset, ffmpegQuality, av1HardwarePreset, qsvGlobalQuality, qsvGlobalQualityValue, qsvLookAhead, qsvExtBrc, qsvLookAheadDepth, forceEncoding, hardwarEncoding, encoderProperties, isQsv, useLookAhead, presetAllowed, presetToUse, nvencPresetMap, amfPresetMap;
     var _b, _c;
     return __generator(this, function (_d) {
         switch (_d.label) {
@@ -534,7 +487,6 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 qsvLookAhead = args.inputs.qsvLookAhead === true;
                 qsvExtBrc = args.inputs.qsvExtBrc === true;
                 qsvLookAheadDepth = Number(args.inputs.qsvLookAheadDepth);
-                av1QsvHardwareDecoding = args.inputs.av1QsvHardwareDecoding === true;
                 forceEncoding = args.inputs.forceEncoding === true;
                 hardwarEncoding = args.inputs.hardwareEncoding === true;
                 if (!(forceEncoding
@@ -634,9 +586,6 @@ var plugin = function (args) { return __awaiter(void 0, void 0, void 0, function
                 }
                 if (hardwareDecoding) {
                     (_b = stream.inputArgs).push.apply(_b, encoderProperties.inputArgs);
-                    if (av1QsvHardwareDecoding && encoderProperties.encoder === 'av1_qsv') {
-                        stream.inputArgs.push('-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv');
-                    }
                 }
                 if (encoderProperties.outputArgs) {
                     (_c = stream.outputArgs).push.apply(_c, encoderProperties.outputArgs);

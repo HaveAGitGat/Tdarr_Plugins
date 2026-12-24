@@ -407,53 +407,6 @@ const details = (): IpluginDetails => ({
       tooltip: 'Specify whether to use hardware decoding if available',
     },
     {
-      label: 'Enable AV1 QSV Hardware Decoding',
-      name: 'av1QsvHardwareDecoding',
-      type: 'boolean',
-      defaultValue: 'false',
-      inputUI: {
-        type: 'switch',
-        displayConditions: {
-          logic: 'AND',
-          sets: [
-            {
-              logic: 'AND',
-              inputs: [
-                {
-                  name: 'hardwareDecoding',
-                  value: 'true',
-                  condition: '===',
-                },
-                {
-                  name: 'outputCodec',
-                  value: 'av1',
-                  condition: '===',
-                },
-              ],
-            },
-            {
-              logic: 'OR',
-              inputs: [
-                {
-                  name: 'hardwareType',
-                  value: 'qsv',
-                  condition: '===',
-                },
-                {
-                  name: 'hardwareType',
-                  value: 'auto',
-                  condition: '===',
-                },
-              ],
-            },
-          ],
-        },
-      },
-      tooltip: 'Decode on the GPU and keep frames there when encoding with av1_qsv. Software filters, such as those'
-        + ' in the HDR to SDR plugin, do not work with this enabled. With Hardware Type auto, only applies if'
-        + ' a QSV encoder is selected.',
-    },
-    {
       label: 'Force Encoding',
       name: 'forceEncoding',
       type: 'boolean',
@@ -498,7 +451,6 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
       const qsvLookAhead = args.inputs.qsvLookAhead === true;
       const qsvExtBrc = args.inputs.qsvExtBrc === true;
       const qsvLookAheadDepth = Number(args.inputs.qsvLookAheadDepth);
-      const av1QsvHardwareDecoding = args.inputs.av1QsvHardwareDecoding === true;
       const forceEncoding = args.inputs.forceEncoding === true;
       const hardwarEncoding = args.inputs.hardwareEncoding === true;
 
@@ -609,10 +561,6 @@ const plugin = async (args: IpluginInputArgs): Promise<IpluginOutputArgs> => {
 
         if (hardwareDecoding) {
           stream.inputArgs.push(...encoderProperties.inputArgs);
-
-          if (av1QsvHardwareDecoding && encoderProperties.encoder === 'av1_qsv') {
-            stream.inputArgs.push('-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv');
-          }
         }
 
         if (encoderProperties.outputArgs) {

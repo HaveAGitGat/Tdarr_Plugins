@@ -266,7 +266,7 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       baseArgs.inputs = { ...baseArgs.inputs, outputCodec, ...inputs };
       mockGetEncoder.mockResolvedValue({
         encoder,
-        inputArgs: encoder === 'hevc_qsv' || encoder === 'h264_qsv' ? qsvDecode : [],
+        inputArgs: encoder.endsWith('_qsv') ? qsvDecode : [],
         outputArgs: [],
         isGpu: encoder !== 'libsvtav1',
         enabledDevices: [],
@@ -281,7 +281,7 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
     it.each([
       ['hevc_qsv', ['-global_quality', '25', '-preset', 'fast'], qsvDecode],
       ['h264_qsv', ['-qp', '25', '-preset', 'fast'], qsvDecode],
-      ['av1_qsv', ['-qp', '25'], []],
+      ['av1_qsv', ['-qp', '25'], qsvDecode],
       ['av1_nvenc', ['-qp', '25'], []],
       ['av1_amf', ['-qp', '25'], []],
       ['libsvtav1', ['-crf', '25'], []],
@@ -308,7 +308,6 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
         qsvLookAhead: true,
         qsvExtBrc: true,
         qsvLookAheadDepth: '40',
-        av1QsvHardwareDecoding: true,
       });
 
       expect(inputArgs).toEqual([]);
@@ -343,14 +342,8 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       expect(outputArgs.slice(-2)).toEqual(['-preset', 'veryfast']);
     });
 
-    it('should decode av1_qsv to QSV surfaces when enabled', async () => {
-      const { inputArgs } = await run('av1_qsv', { av1QsvHardwareDecoding: true });
-
-      expect(inputArgs).toEqual(qsvDecode);
-    });
-
-    it('should not decode av1_qsv to QSV surfaces when hardware decoding is disabled', async () => {
-      const { inputArgs } = await run('av1_qsv', { av1QsvHardwareDecoding: true, hardwareDecoding: false });
+    it('should not add decode arguments for av1_qsv when hardware decoding is disabled', async () => {
+      const { inputArgs } = await run('av1_qsv', { hardwareDecoding: false });
 
       expect(inputArgs).toEqual([]);
     });
