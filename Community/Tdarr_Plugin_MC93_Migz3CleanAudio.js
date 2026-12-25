@@ -6,7 +6,7 @@ const details = () => ({
   Type: 'Audio',
   Operation: 'Transcode',
   Description: 'This plugin keeps only specified language tracks & can tag tracks with an unknown language. \n\n',
-  Version: '2.4',
+  Version: '2.5',
   Tags: 'pre-processing,ffmpeg,audio only,configurable',
   Inputs: [{
     name: 'language',
@@ -128,6 +128,8 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
   for (let i = 0; i < file.ffProbeData.streams.length; i++) {
     let removeTrack = false;
+    // -metadata specifiers refer to output streams, which don't include the audio streams removed so far.
+    const outputAudioIdx = audioIdx - audioStreamsRemoved;
     // Catch error here incase the language metadata is completely missing.
     try {
       // Check if stream is audio
@@ -178,9 +180,10 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     }
     // Check if inputs.tag_language has something entered
     // (Entered means user actually wants something to happen, empty would disable this)
-    // AND checks that stream is audio.
+    // AND checks that stream is audio and is not being removed.
     if (
-      inputs.tag_language !== ''
+      !removeTrack
+      && inputs.tag_language !== ''
       && file.ffProbeData.streams[i].codec_type.toLowerCase() === 'audio'
     ) {
       // Catch error here incase the metadata is completely missing.
@@ -191,7 +194,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
             .toLowerCase()
             .includes('und')
         ) {
-          ffmpegCommandInsert += `-metadata:s:a:${audioIdx} language=${inputs.tag_language} `;
+          ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} language=${inputs.tag_language} `;
           response.infoLog
             += `☒Audio stream 0:a:${audioIdx} detected as having no language, tagging as ${inputs.tag_language}. \n`;
           convert = true;
@@ -204,7 +207,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
       // If so this would cause playback to show language as "undefined".
       // No catch error here otherwise it would never detect the metadata as missing.
       if (typeof file.ffProbeData.streams[i].tags === 'undefined') {
-        ffmpegCommandInsert += `-metadata:s:a:${audioIdx} language=${inputs.tag_language} `;
+        ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} language=${inputs.tag_language} `;
         response.infoLog
           += `☒Audio stream 0:a:${audioIdx} detected as having no language, tagging as ${inputs.tag_language}. \n`;
         convert = true;
@@ -212,7 +215,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         // Checks if the tags.language metadata is completely missing.
         // If so this would cause playback to show language as "undefined".
         // No catch error here otherwise it would never detect the metadata as missing.
-        ffmpegCommandInsert += `-metadata:s:a:${audioIdx} language=${inputs.tag_language} `;
+        ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} language=${inputs.tag_language} `;
         response.infoLog
           += `☒Audio stream 0:a:${audioIdx} detected as having no language, tagging as ${inputs.tag_language}. \n`;
         convert = true;
@@ -221,24 +224,26 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
     try {
       // Check if title metadata is missing from any streams
-      // AND inputs.tag_title set to true AND if stream type is audio. Add title to any applicable streams.
+      // AND inputs.tag_title set to true AND if stream type is audio and is not being removed.
+      // Add title to any applicable streams.
       if (
-        typeof file.ffProbeData.streams[i].tags.title === 'undefined'
+        !removeTrack
+        && typeof file.ffProbeData.streams[i].tags.title === 'undefined'
         && inputs.tag_title === true
         && file.ffProbeData.streams[i].codec_type.toLowerCase() === 'audio'
       ) {
         if (file.ffProbeData.streams[i].channels === 8) {
-          ffmpegCommandInsert += `-metadata:s:a:${audioIdx} title="7.1" `;
+          ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} title="7.1" `;
           response.infoLog += `☒Audio stream 0:a:${audioIdx} detected as 8 channel with no title, tagging. \n`;
           convert = true;
         }
         if (file.ffProbeData.streams[i].channels === 6) {
-          ffmpegCommandInsert += `-metadata:s:a:${audioIdx} title="5.1" `;
+          ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} title="5.1" `;
           response.infoLog += `☒Audio stream 0:a:${audioIdx} detected as 6 channel with no title, tagging. \n`;
           convert = true;
         }
         if (file.ffProbeData.streams[i].channels === 2) {
-          ffmpegCommandInsert += `-metadata:s:a:${audioIdx} title="2.0" `;
+          ffmpegCommandInsert += `-metadata:s:a:${outputAudioIdx} title="2.0" `;
           response.infoLog += `☒Audio stream 0:a:${audioIdx} detected as 2 channel with no title, tagging. \n`;
           convert = true;
         }
