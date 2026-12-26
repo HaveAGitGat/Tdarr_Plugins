@@ -104,8 +104,14 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     return response;
   }
 
+  // Set up required variables.
+  const language = inputs.language
+    .split(',')
+    .map((lang) => lang.trim().toLowerCase())
+    .filter((lang) => lang !== '');
+
   // Check if inputs.language has been configured. If it hasn't then exit plugin.
-  if (inputs.language === '') {
+  if (language.length === 0) {
     response.infoLog
       += '☒Language/s to keep have not been configured, '
       + 'please configure required options. Skipping this plugin.  \n';
@@ -113,8 +119,6 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     return response;
   }
 
-  // Set up required variables.
-  const language = inputs.language.split(',');
   let ffmpegCommandInsert = '';
   let subtitleIdx = 0;
   let convert = false;
