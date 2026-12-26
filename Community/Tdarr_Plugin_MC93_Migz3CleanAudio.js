@@ -109,15 +109,19 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     return response;
   }
 
+  // Set up required variables.
+  const language = inputs.language
+    .split(',')
+    .map((lang) => lang.trim().toLowerCase())
+    .filter((lang) => lang !== '');
+
   // Check if inputs.language has been configured. If it hasn't then exit plugin.
-  if (inputs.language === '') {
+  if (language.length === 0) {
     response.infoLog += '☒Language/s options not set, please configure required options. Skipping this plugin.  \n';
     response.processFile = false;
     return response;
   }
 
-  // Set up required variables.
-  const language = inputs.language.split(',');
   let ffmpegCommandInsert = '';
   let convert = false;
   let audioIdx = 0;
