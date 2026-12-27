@@ -27,6 +27,10 @@ const details = () :IpluginDetails => ({
   ],
 });
 
+const outputsQsvFrames = (inputArgs: string[]): boolean => inputArgs.some((row, index) => (
+  row === '-hwaccel_output_format' && inputArgs[index + 1] === 'qsv'
+));
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (args:IpluginInputArgs):IpluginOutputArgs => {
   const lib = require('../../../../../methods/lib')();
@@ -43,13 +47,18 @@ const plugin = (args:IpluginInputArgs):IpluginOutputArgs => {
       // SVT-AV1 has no main10 profile; -profile:v main10 is parsed as AV1 Profile 2 (4:2:2)
       // and rejects 4:2:0 10-bit input. 10-bit is conveyed via pix_fmt alone.
       if (!isLibsvtav1) {
-        stream.outputArgs.push('-profile:v:{outputTypeIndex}', 'main10');
+        // av1_qsv and av1_amf only accept main, which already covers 10-bit 4:2:0 in AV1
+        const usesMainProfile = stream.outputArgs.some((row) => /av1_(qsv|amf)/.test(String(row)));
+        stream.outputArgs.push('-profile:v:{outputTypeIndex}', usesMainProfile ? 'main' : 'main10');
       }
 
       const isQsv = stream.outputArgs.some((row) => row.includes('qsv'));
-      const hwDecoding = args.variables.ffmpegCommand.hardwareDecoding === true;
 
-      if (isQsv && hwDecoding) {
+      // scale_qsv only accepts QSV frames, so check that the input arguments output them
+      const hasQsvFrames = outputsQsvFrames(stream.inputArgs)
+        || outputsQsvFrames(args.variables.ffmpegCommand.overallInputArguments);
+
+      if (isQsv && hasQsvFrames) {
         stream.outputArgs.push('-vf', 'scale_qsv=format=p010le');
       } else if (isLibsvtav1) {
         stream.outputArgs.push('-pix_fmt:v:{outputTypeIndex}', 'yuv420p10le');
