@@ -258,6 +258,14 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
   describe('QSV and AV1 GPU options', () => {
     const qsvDecode = ['-hwaccel', 'qsv', '-hwaccel_output_format', 'qsv'];
 
+    // The arguments getEncoder returns
+    const decodeArgs: Record<string, string[]> = {
+      hevc_qsv: qsvDecode,
+      h264_qsv: qsvDecode,
+      av1_qsv: qsvDecode,
+      av1_nvenc: ['-hwaccel', 'cuda'],
+    };
+
     const run = async (encoder: string, inputs: Record<string, unknown> = {}) => {
       let outputCodec = 'av1';
       if (encoder.startsWith('hevc')) outputCodec = 'hevc';
@@ -266,7 +274,7 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       baseArgs.inputs = { ...baseArgs.inputs, outputCodec, ...inputs };
       mockGetEncoder.mockResolvedValue({
         encoder,
-        inputArgs: encoder.endsWith('_qsv') ? qsvDecode : [],
+        inputArgs: decodeArgs[encoder] || [],
         outputArgs: [],
         isGpu: encoder !== 'libsvtav1',
         enabledDevices: [],
@@ -277,12 +285,13 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       return { inputArgs, outputArgs: outputArgs.slice(2) };
     };
 
-    // Saved flows must keep getting the same arguments when the new inputs are not set
+    // Saved flows must keep getting the same arguments when the new inputs are not set. The only
+    // difference is av1_nvenc, which now decodes on the GPU
     it.each([
       ['hevc_qsv', ['-global_quality', '25', '-preset', 'fast'], qsvDecode],
       ['h264_qsv', ['-qp', '25', '-preset', 'fast'], qsvDecode],
-      ['av1_qsv', ['-qp', '25'], qsvDecode],
-      ['av1_nvenc', ['-qp', '25'], []],
+      ['av1_qsv', ['-qp', '25'], []],
+      ['av1_nvenc', ['-qp', '25'], ['-hwaccel', 'cuda']],
       ['av1_amf', ['-qp', '25'], []],
       ['libsvtav1', ['-crf', '25'], []],
     ])('should not change the default arguments for %s', async (encoder, outputArgs, inputArgs) => {
@@ -308,9 +317,10 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
         qsvLookAhead: true,
         qsvExtBrc: true,
         qsvLookAheadDepth: '40',
+        av1QsvHardwareDecoding: true,
       });
 
-      expect(inputArgs).toEqual([]);
+      expect(inputArgs).toEqual(['-hwaccel', 'cuda']);
       expect(outputArgs).toEqual(['-qp', '25']);
     });
 
@@ -342,10 +352,24 @@ describe('ffmpegCommandSetVideoEncoder Plugin', () => {
       expect(outputArgs.slice(-2)).toEqual(['-preset', 'veryfast']);
     });
 
-    it('should not add decode arguments for av1_qsv when hardware decoding is disabled', async () => {
-      const { inputArgs } = await run('av1_qsv', { hardwareDecoding: false });
+    it('should decode av1_qsv to QSV surfaces when enabled', async () => {
+      const { inputArgs } = await run('av1_qsv', { av1QsvHardwareDecoding: true });
+
+      expect(inputArgs).toEqual(qsvDecode);
+    });
+
+    it('should not decode av1_qsv to QSV surfaces when hardware decoding is disabled', async () => {
+      const { inputArgs } = await run('av1_qsv', { av1QsvHardwareDecoding: true, hardwareDecoding: false });
 
       expect(inputArgs).toEqual([]);
+    });
+
+    it.each([true, false])('should decode av1_nvenc on the GPU with the AV1 QSV switch set to %s', async (
+      av1QsvHardwareDecoding,
+    ) => {
+      const { inputArgs } = await run('av1_nvenc', { av1QsvHardwareDecoding });
+
+      expect(inputArgs).toEqual(['-hwaccel', 'cuda']);
     });
 
     it.each([

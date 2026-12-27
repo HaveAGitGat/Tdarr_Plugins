@@ -408,7 +408,8 @@ var getEncoder = function (_a) { return __awaiter(void 0, [_a], void 0, function
                 return [4 /*yield*/, (0, exports.hasEncoder)({
                         ffmpegPath: args.ffmpegPath,
                         encoder: gpuEncoder.encoder,
-                        inputArgs: gpuEncoder.inputArgs,
+                        // Decoding is opt-in for av1_qsv, so it must not affect whether the encoder is detected
+                        inputArgs: gpuEncoder.encoder === 'av1_qsv' ? [] : gpuEncoder.inputArgs,
                         outputArgs: gpuEncoder.outputArgs,
                         filter: gpuEncoder.filter,
                         args: args,

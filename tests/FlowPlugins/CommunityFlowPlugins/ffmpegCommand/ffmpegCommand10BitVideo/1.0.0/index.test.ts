@@ -1,5 +1,7 @@
 import { plugin } from
   '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommand10BitVideo/1.0.0/index';
+import { plugin as setVideoEncoder } from
+  '../../../../../../FlowPluginsTs/CommunityFlowPlugins/ffmpegCommand/ffmpegCommandSetVideoEncoder/1.0.0/index';
 import { IpluginInputArgs, IffmpegCommandStream } from
   '../../../../../../FlowPluginsTs/FlowHelpers/1.0.0/interfaces/interfaces';
 
@@ -233,6 +235,25 @@ describe('ffmpegCommand10BitVideo Plugin', () => {
         '-profile:v:{outputTypeIndex}', profile,
         '-pix_fmt:v:{outputTypeIndex}', 'p010le',
       ]);
+    });
+  });
+
+  describe('After Set Video Encoder', () => {
+    it.each([
+      [false, [], ['-pix_fmt:v:{outputTypeIndex}', 'p010le']],
+      [true, qsvInputArgs, ['-vf', 'scale_qsv=format=p010le']],
+    ])('should match how av1_qsv decodes with its decoding switch set to %s', async (
+      av1QsvHardwareDecoding, inputArgs, formatArgs,
+    ) => {
+      baseArgs.workerType = 'transcodegpu';
+      baseArgs.inputs = { outputCodec: 'av1', hardwareType: 'qsv', av1QsvHardwareDecoding };
+      await setVideoEncoder(baseArgs);
+      baseArgs.inputs = {};
+
+      const [videoStream] = plugin(baseArgs).variables.ffmpegCommand.streams;
+
+      expect(videoStream.inputArgs).toEqual(inputArgs);
+      expect(videoStream.outputArgs.slice(-2)).toEqual(formatArgs);
     });
   });
 
