@@ -42,11 +42,8 @@
 //
 //      (TODO: Videos with a framerate higher than a threshold, lets say 30, should be changed)
 //
-//  Audio:  (Only one audio stream is used!!)
-//      The script will choose one audio stream in the file that has:
-//          The desired language
-//          The highest channel count
-//      If the language is not set on the audio track it assumes it is in the desired language
+//  Audio:  (Multiple audio streams can be kept, see the first routine)
+//      This routine only marks the first audio track as English if it has no language at all
 //
 //      The audio bit rate is set to a threshold, currently 64K, * number channels in AAC.  This seems to give decent results
 //
@@ -60,13 +57,8 @@
 //      Any that are in mov_text will be converted to srt
 //
 //  Chapters:
-//      If chapters are found the script keeps them unless...
-//          Any chapter start time is a negative number (Yes I have seen it)
-//          Any duplicate start times are found
-//
-//      (TODO: incomplete chapter info gets added to or removed...I have seen 2 chapters in the beginning and then nothing)
-//
-//      The second routine will add chapters at set intervals to any file that has no chapters
+//      Chapter_Mode decides what happens to existing chapters, by default all of them are kept
+//      Chapters at set intervals are added to any file that has none
 //
 //  Metadata:
 //      Global metadata is cleared, I.E. title
@@ -157,18 +149,26 @@ const details = () => {
         Type: "Video",
         Operation: "Transcode",
         Description: "***You should not use this*** until you read the comments at the top of the code and understand how it works **this does alot** and is 2 of 2 routines you should to run **Part 2** \n",
-        Version: "2.0",
+        Version: "2.3",
         Tags: "post-processing,ffmpeg,video",
-        Inputs:[]
+        Inputs: [{
+            name: "Chapter_Mode",
+            type: "string",
+            defaultValue: "keep_any",
+            inputUI: { type: "dropdown", options: ["keep_any", "smart", "always_generic"] },
+            tooltip: "smart: keep existing chapters unless they look broken or incomplete, then replace with generic ones.\\n"
+                + "always_generic: replace any chapters with a marker every 10 minutes (the original behaviour).\\n"
+                + "keep_any: keep whatever chapters the file has, only add generic ones when there are none."
+        }]
     }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (file, librarySettings, inputs, otherArguments) => {
-    
+
     const lib = require('../methods/lib')();
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
-  inputs = lib.loadDefaultValues(inputs, details);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars,no-param-reassign
+    inputs = lib.loadDefaultValues(inputs, details);
 
     var response = {
         processFile: false,
@@ -184,7 +184,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
     var intStatsDays = 45;
     var bolHasChapters = false;
-    var bolAudioIsEng = false;
+    var bolAudioIsEng = false; // v2.1: now means "first audio track has a language tag"
     var bolStatsAreCurrent = false;
 
     //Since this uses mkvpropedit, we need to check the file is an mkv before proceeding
@@ -211,8 +211,10 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     //////////////////////////////////////////////////////////////////////////////////////////////////////
 
     var datStats = Date.parse(new Date(70, 1).toISOString())
-    if (file.ffProbeData.streams[0].tags["_STATISTICS_WRITING_DATE_UTC-eng"] != undefined) {
-        datStats =  Date.parse(file.ffProbeData.streams[0].tags["_STATISTICS_WRITING_DATE_UTC-eng"] + " GMT")
+    var videoTags = file.ffProbeData.streams[0].tags || {};
+    var statsDate = videoTags["_STATISTICS_WRITING_DATE_UTC-eng"] || videoTags["_STATISTICS_WRITING_DATE_UTC"];
+    if (statsDate != undefined) {
+        datStats = Date.parse(statsDate + " GMT");
     }
 
 	//Not processing chapters for now
@@ -222,10 +224,115 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     //    response.infoLog += "No Chapters! \n"
     //}
 
-    if (file.ffProbeData.streams[1].tags != undefined && file.ffProbeData.streams[1].tags.language != undefined && file.ffProbeData.streams[1].tags.language == "eng") {
+    // v2.2: chapter handling is a setting. Chapters are read straight from the file with ffprobe,
+    // because Tdarr's own scan data usually has no chapter info. Falls back to Tdarr data if that fails.
+    var chapterMode = (inputs != undefined && inputs.Chapter_Mode != undefined && inputs.Chapter_Mode != "")
+        ? String(inputs.Chapter_Mode) : "keep_any";
+    var fileDuration = parseFloat(file.ffProbeData.format != undefined ? file.ffProbeData.format.duration : NaN);
+    if (!(fileDuration > 0)) fileDuration = parseFloat(file.meta != undefined ? file.meta.Duration : NaN);
+    var bolProbeFailed = false;
+    var chapters = null; // [{start: seconds, title: ""}]
+    try {
+        var chJson = JSON.parse(require("child_process").execFileSync("ffprobe",
+            ["-v", "error", "-print_format", "json", "-show_chapters", currentfilename], { timeout: 60000 }).toString());
+        chapters = (chJson.chapters || []).map(function (c) {
+            return { start: parseFloat(c.start_time), title: (c.tags != undefined && c.tags.title != undefined) ? String(c.tags.title) : "" };
+        });
+    } catch (err) {
+        bolProbeFailed = true;
+        response.infoLog += "ffprobe chapter read failed, using Tdarr scan data \n";
+    }
+    if (chapters == null) {
+        chapters = [];
+        if (file.ffProbeData.chapters != undefined) {
+            chapters = file.ffProbeData.chapters.map(function (c) {
+                return { start: parseFloat(c.start_time), title: (c.tags != undefined && c.tags.title != undefined) ? String(c.tags.title) : "" };
+            });
+        } else {
+            var menuTrack = (file.mediaInfo != undefined && file.mediaInfo.track != undefined)
+                ? file.mediaInfo.track.find(function (t) { return t["@type"] == "Menu"; }) : undefined;
+            if (menuTrack != undefined) {
+                var menuSrc = (menuTrack.extra != undefined) ? menuTrack.extra : menuTrack;
+                Object.keys(menuSrc).forEach(function (k) {
+                    var m = /^_(\d\d)_(\d\d)_(\d\d)_(\d\d\d)$/.exec(k);
+                    if (m) chapters.push({ start: m[1] * 3600 + m[2] * 60 + m[3] * 1 + m[4] / 1000, title: String(menuSrc[k]) });
+                });
+            }
+        }
+    }
+    // v2.3: ffprobe failed and there is nothing in the scan data either, ask mkvmerge (comes with mkvpropedit)
+    // before assuming there are none. When in doubt leave the chapters alone
+    var bolChaptersUnknown = false;
+    if (bolProbeFailed && chapters.length == 0) {
+        try {
+            var mkvInfo = JSON.parse(require("child_process").execFileSync("mkvmerge", ["-J", currentfilename],
+                { maxBuffer: 64 * 1024 * 1024 }).toString());
+            bolChaptersUnknown = (mkvInfo.chapters || []).some(function (c) { return c.num_entries > 0; });
+        } catch (err) {
+            bolChaptersUnknown = true;
+        }
+    }
+    chapters.forEach(function (c) { c.title = c.title.replace(/^[a-z]{2,3}:/i, "").trim(); });
+
+    // Decide whether the existing chapters "seem correct". Any reason found = replace with generic.
+    var chapterProblems = [];
+    var bolChaptersAreOurs = chapters.length > 0
+        && chapters.every(function (c) { return /^CHAPTER \d+$/.test(c.title); });
+    if (chapters.length == 0) {
+        chapterProblems.push("no chapters");
+    } else if (!bolChaptersAreOurs) {
+        var starts = chapters.map(function (c) { return c.start; });
+        if (chapters.length < 2) chapterProblems.push("only 1 chapter");
+        if (starts.some(function (t) { return isNaN(t) || t < 0; })) chapterProblems.push("negative or bad start time");
+        for (var ci = 1; ci < starts.length; ci++) {
+            if (!(starts[ci] > starts[ci - 1])) { chapterProblems.push("duplicate or out of order start times"); break; }
+        }
+        if (fileDuration > 0) {
+            if (starts[starts.length - 1] > fileDuration) chapterProblems.push("chapter starts after the end of the video");
+            // Biggest stretch with no chapter, including last chapter to the end (the "2 chapters then nothing" case)
+            var maxGap = 0;
+            var pts = starts.concat([fileDuration]);
+            for (var gi = 1; gi < pts.length; gi++) maxGap = Math.max(maxGap, pts[gi] - pts[gi - 1]);
+            maxGap = Math.max(maxGap, starts[0]); // long stretch before the first chapter
+            // Limit: 30 minutes, or a quarter of the runtime for very long films (45 min for a 3 hour film)
+            var gapLimit = Math.max(1800, fileDuration * 0.25);
+            if (fileDuration > 1200 && maxGap > gapLimit) {
+                chapterProblems.push("a " + Math.round(maxGap / 60) + " minute stretch with no chapters");
+            }
+            // Far too dense to be useful, I.E. a marker at every scene cut or ad break
+            if (chapters.length >= 10 && (fileDuration / chapters.length) < 60) {
+                chapterProblems.push("average chapter shorter than a minute");
+            }
+        }
+    }
+
+    if (bolChaptersUnknown) {
+        bolHasChapters = true;
+        response.infoLog += "Could not read the chapters, leaving them alone \n";
+    } else if (bolChaptersAreOurs) {
+        bolHasChapters = true; // already has our generic set, nothing to do
+    } else if (chapters.length == 0) {
+        response.infoLog += "No Chapters! \n";
+    } else if (chapterMode == "keep_any") {
+        bolHasChapters = true;
+    } else if (chapterMode == "smart" && chapterProblems.length == 0) {
+        bolHasChapters = true;
+        response.infoLog += "Existing " + chapters.length + " chapters look ok, keeping them \n";
+    } else {
+        response.infoLog += "Chapters will be replaced with generic ones (" + chapterMode
+            + (chapterProblems.length > 0 ? ": " + chapterProblems.join(", ") : "") + ") \n";
+    }
+
+    // v2.1: only label the first audio track English when it has NO language tag.
+    // Before this every file got track a1 set to English, so a kept Spanish/Japanese/etc.
+    // original track was mislabelled English in Plex.
+    var firstAudio = file.ffProbeData.streams.find(function (st) { return st.codec_type == "audio"; });
+    var firstAudioLang = (firstAudio != undefined && firstAudio.tags != undefined && firstAudio.tags.language != undefined)
+        ? String(firstAudio.tags.language).toLowerCase() : "";
+    if (firstAudioLang != "" && firstAudioLang != "und") {
         bolAudioIsEng = true;
     } else {
-        response.infoLog += "Audio not marked as English! \n";
+        response.infoLog += "Audio has no language tag, will mark as English! \n";
     }
 
     if (file.mediaInfo.track[0].extra.JBDONEDATE != undefined) {
@@ -269,14 +376,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         var intChapNum = 0;
         var strChapNum = "";
 
-        let duration = 0;
-        if (parseFloat(file.ffProbeData?.format?.duration) > 0) {
-            duration = parseFloat(file.ffProbeData?.format?.duration)
-        } else {
-            duration = file.meta.Duration
-        }
-
-        for (var i = 0; i < duration; i += chapterlengthlong) {
+        for (var i = 0; i < fileDuration; i += chapterlengthlong) {
             intChapNum += 1;
             strChapNum = String(intChapNum).padStart(2, '0');
 
@@ -290,8 +390,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         intChapNum += 1;
         strChapNum = String(intChapNum).padStart(2, "0");
 
- 
-        var timeString = new Date((Math.floor(duration) - 1) * 1000).toISOString().substr(11, 12);
+        var timeString = new Date((Math.floor(fileDuration) - 1) * 1000).toISOString().substr(11, 12);
 
         strChapterFile += "CHAPTER" + strChapNum + "=" + timeString + "\n";
         strChapterFile += "CHAPTER" + strChapNum + "NAME=CHAPTER " + intChapNum + "\n";
@@ -301,27 +400,27 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         require('fs').writeFileSync(strChapterFileLoc, strChapterFile);
     }
 
-    var strmkvpropeditcommand = "mkvpropedit --add-track-statistics-tags --edit track:a1 --set language=en";
-    if (boldoChapters) {
-        strmkvpropeditcommand += ' --chapters "' + strChapterFileLoc + '"';
+    var arrArgs = [currentfilename];
+    if (!bolStatsAreCurrent) {
+        arrArgs.push("--add-track-statistics-tags");
     }
-    strmkvpropeditcommand += ' "' + currentfilename + '"';
-    //strmkvpropeditcommand += " | tee " + librarySettings.cache + "/mkvpropeditout.txt";
+    if (!bolAudioIsEng) {
+        arrArgs.push("--edit", "track:a1", "--set", "language=en");
+    }
+    if (boldoChapters) {
+        arrArgs.push("--chapters", strChapterFileLoc);
+    }
 
     response.infoLog += "Ready to run\n";
-    response.infoLog += strmkvpropeditcommand + "\n";
-    
-    var output = "";
-    var proc = require("child_process");
+    response.infoLog += "mkvpropedit " + arrArgs.join(" ") + "\n";
 
+    //No shell involved so any character in the file name is fine
     try {
-        output = proc.execSync(strmkvpropeditcommand);
+        require("child_process").execFileSync("mkvpropedit", arrArgs);
     } catch(err) {
-        output += err;
+        response.infoLog += (err.status === 1 ? "mkvpropedit finished with warnings: " : "mkvpropedit failed: ") + err.message + "\n" + (err.stdout || "") + "\n";
     }
 
-    //response.infoLog += "output: " + output + "\n";
-    
     if (boldoChapters) {
         require("fs").unlinkSync(strChapterFileLoc);
     }
