@@ -13,15 +13,16 @@ Changes:
         Audio: find the original language, also for dual audio files where the dub is the default
         Audio: commentary, audio description and similar streams are never kept if there is anything else
         Audio: 5.1(side) and 5.0(side) sources are written with the normal AAC layout, players misread the old one
-        Video: Target_Framerate is now 60 and only a limit, the bitrate follows the frame rate of the file
+        Video: Target_Framerate is only a limit, set it to 60 to keep 30 and 60 fps
+        Video: the bitrate follows the frame rate of the file
         Video: variable frame rate files are left alone
         Video: hevc near or below the target is always copied, even if the bit depth is different
         Video: 10 bit h264 stays 10 bit, it was reduced to 8 bit before the encode
-        Video: added Keep_Dolby_Vision
+        Video: added Keep_Dolby_Vision, off by default
         Video: fixed the scaling filter and the bitrate lookup for files without statistics
         Subtitles: streams that ffmpeg can not read are skipped, they made the whole transcode fail
     v2.5
-        Audio: Target_Audio_Language can be a list, added Keep_Original_Audio
+        Audio: Target_Audio_Language can be a list, added Keep_Original_Audio, off by default
         Subtitles: handled one by one, a single bad one used to drop all of them
 This is my attempt to create an all in one routine that will maintain my library in optimal format
 !!!!FOR MY REQUIREMENTS!!!! Chances are very good you will need to make some changes to this routine
@@ -154,12 +155,13 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
   }, {
     name: 'Target_Framerate',
     type: 'number',
-    defaultValue: 60,
+    defaultValue: 25,
     inputUI: {
       type: 'text',
     },
     tooltip: `Any frame rate greater than this will be reduced to it, everything else keeps its own frame rate.\\n
-                Do not set this below 60 unless you are ok with stutter.`,
+                With 25 any 30 or 60 fps video will stutter, set it to 60 to keep those smooth.\\n
+                The files will be bigger.`,
   }, {
     name: 'Min_Size_Difference_to_Transcode',
     type: 'number',
@@ -205,12 +207,12 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
   }, {
     name: 'Keep_Dolby_Vision',
     type: 'boolean',
-    defaultValue: true,
+    defaultValue: false,
     inputUI: {
       type: 'dropdown',
       options: [
-        'true',
         'false',
+        'true',
       ],
     },
     tooltip: `The hardware encoder loses Dolby Vision. true copies those videos as they are, whatever the size.\\n
@@ -235,12 +237,12 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
   }, {
     name: 'Keep_Original_Audio',
     type: 'boolean',
-    defaultValue: true,
+    defaultValue: false,
     inputUI: {
       type: 'dropdown',
       options: [
-        'true',
         'false',
+        'true',
       ],
     },
     tooltip: `Also keep the best audio stream in the original language of the file, whatever that is.\\n

@@ -35,7 +35,7 @@ const languageTest = (streams, expected, inputs = {}, subtitles = []) => ({
   input: {
     file: buildFile(streams, subtitles),
     librarySettings: {},
-    inputs: { test: true, ...inputs },
+    inputs: { test: true, Keep_Original_Audio: true, ...inputs },
     otherArguments: {},
   },
   outputModify: (output) => [...output.preset.matchAll(/-map 0:(\d+)/g)].map((match) => Number(match[1])).slice(1),
@@ -69,7 +69,9 @@ const languageTests = [
   languageTest([audio('eng', 2), audio('eng', 6, 'Director\'s Cut')], [2]),
   // Nothing but commentary, never end up without audio
   languageTest([audio('eng', 2, 'Commentary')], [1]),
-  // Old behavior
+  // Default, only the listed language. Falls back to the original if there is only commentary in it
+  languageTest([audio('spa', 6), audio('eng', 2, 'Commentary')], [1], { Keep_Original_Audio: undefined }),
+  languageTest([audio('spa', 6), audio('eng', 2)], [2], { Keep_Original_Audio: undefined }),
   languageTest([audio('spa', 6), audio('eng', 2)], [2], { Keep_Original_Audio: false }),
   // Unreadable subtitles only drop that one stream
   languageTest([audio('eng', 6)], [1, 2, 4], {}, [
@@ -88,7 +90,12 @@ const videoTest = (stream, mediaInfo, expected, inputs = {}) => {
   Object.assign(file.mediaInfo.track[1], { FrameRate: '23.976', FrameRate_Mode: 'CFR' }, mediaInfo);
   return {
     input: {
-      file, librarySettings: {}, inputs: { test: true, ...inputs }, otherArguments: {},
+      file,
+      librarySettings: {},
+      inputs: {
+        test: true, Target_Framerate: 60, Keep_Dolby_Vision: true, ...inputs,
+      },
+      otherArguments: {},
     },
     outputModify: ({ preset }) => [
       preset.includes('-c:v:0 copy') ? 'copy' : 'encode',
@@ -166,7 +173,6 @@ const tests = [
       + 'Low source bitrate! \n'
       + 'Video existing Bitrate, 1205959, is close to, or lower than, target Bitrate, 1843200, with a codec change, using 80% of existing \n'
       + 'Post Video Calc: 720, 1280, 25, 964767 \n'
-      + 'Original Audio Language: und (default or first track) \n'
       + 'Keeping Audio streams: 1:und \n'
       + 'File needs work. Transcoding. \n',
     },
@@ -182,7 +188,7 @@ const tests = [
     },
     output: {
       processFile: true,
-      preset: ' -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi  <io> -max_muxing_queue_size 8000 -map 0:0  -c:v:0 hevc_vaapi  -vf "scale_vaapi=format=p010"  -b:v 4142880  -map 0:4  -c:a:0 copy  -disposition:a:0 default  -map 0:2  -c:a:1 aac -b:a:1 128000  -disposition:a:1 0  -map 0:6 -c:s:0 copy  -map_metadata:g -1 -metadata JBDONEVERSION=1 -metadata JBDONEDATE=2023-10-12T00:00:49.483Z  -map_chapters 0  ',
+      preset: ' -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi  <io> -max_muxing_queue_size 8000 -map 0:0  -c:v:0 hevc_vaapi  -vf "scale_vaapi=format=p010"  -b:v 4142880  -map 0:2  -c:a:0 aac -b:a:0 128000  -disposition:a:0 default  -map 0:6 -c:s:0 copy  -map_metadata:g -1 -metadata JBDONEVERSION=1 -metadata JBDONEDATE=2023-10-12T00:00:49.483Z  -map_chapters 0  ',
       container: '.mkv',
       handBrakeMode: false,
       FFmpegMode: true,
@@ -200,11 +206,9 @@ const tests = [
       + 'Video existing Codex is h264, need to convert to hevc(10) \n'
       + 'Video existing Bitrate, 6453995, is higher than target, 4142880, transcoding \n'
       + 'Post Video Calc: 1080, 1918, 25, 4142880 \n'
-      + 'Original Audio Language: fre (default or first track) \n'
-      + 'Audio 4:fre existing Bitrate, 96000, is lower than target, 128000, using existing stream \n'
       + 'Audio 2:eng existing Bitrate, 192000, is higher than target, 128000 \n'
       + 'Audio 2:eng Codec, ac3, is different than target, aac, Changing \n'
-      + 'Keeping Audio streams: 4:fre, 2:eng \n'
+      + 'Keeping Audio streams: 2:eng \n'
       + 'File needs work. Transcoding. \n',
     },
   },
@@ -219,7 +223,7 @@ const tests = [
     },
     output: {
       processFile: true,
-      preset: ' -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi  <io> -max_muxing_queue_size 8000 -map 0:0  -c:v:0 hevc_vaapi  -vf "scale_vaapi=format=p010"  -b:v 4142880  -map 0:4  -c:a:0 copy  -disposition:a:0 default  -map 0:2  -c:a:1 aac -b:a:1 128000  -disposition:a:1 0  -map 0:6 -c:s:0 copy  -map 0:7 -c:s:1 copy  -map_metadata:g -1 -metadata JBDONEVERSION=1 -metadata JBDONEDATE=2023-10-12T00:00:49.483Z  -map_chapters 0  ',
+      preset: ' -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi  <io> -max_muxing_queue_size 8000 -map 0:0  -c:v:0 hevc_vaapi  -vf "scale_vaapi=format=p010"  -b:v 4142880  -map 0:2  -c:a:0 aac -b:a:0 128000  -disposition:a:0 default  -map 0:6 -c:s:0 copy  -map 0:7 -c:s:1 copy  -map_metadata:g -1 -metadata JBDONEVERSION=1 -metadata JBDONEDATE=2023-10-12T00:00:49.483Z  -map_chapters 0  ',
       container: '.mkv',
       handBrakeMode: false,
       FFmpegMode: true,
@@ -238,11 +242,9 @@ const tests = [
       + 'Video existing Codex is h264, need to convert to hevc(10) \n'
       + 'Video existing Bitrate, 6453995, is higher than target, 4142880, transcoding \n'
       + 'Post Video Calc: 1080, 1918, 25, 4142880 \n'
-      + 'Original Audio Language: fre (default or first track) \n'
-      + 'Audio 4:fre existing Bitrate, 96000, is lower than target, 128000, using existing stream \n'
       + 'Audio 2:eng existing Bitrate, 192000, is higher than target, 128000 \n'
       + 'Audio 2:eng Codec, ac3, is different than target, aac, Changing \n'
-      + 'Keeping Audio streams: 4:fre, 2:eng \n'
+      + 'Keeping Audio streams: 2:eng \n'
       + 'File needs work. Transcoding. \n',
     },
   },
