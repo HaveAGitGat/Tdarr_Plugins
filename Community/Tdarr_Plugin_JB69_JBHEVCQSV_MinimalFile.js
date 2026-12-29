@@ -8,6 +8,22 @@
 /// ///////////////////////////////////////////////////////////////////////////////////////////////////
 Author: JarBinks, Zachg99, Jeff47
 Date: 03/22/2022
+Changes:
+    v2.6 (12/28/2026)
+        Audio: find the original language, also for dual audio files where the dub is the default
+        Audio: commentary, audio description and similar streams are never kept if there is anything else
+        Audio: 5.1(side) and 5.0(side) sources are written with the normal AAC layout, players misread the old one
+        Video: Target_Framerate is only a limit, set it to 60 to keep 30 and 60 fps
+        Video: the bitrate follows the frame rate of the file
+        Video: variable frame rate files are left alone
+        Video: hevc near or below the target is always copied, even if the bit depth is different
+        Video: 10 bit h264 stays 10 bit, it was reduced to 8 bit before the encode
+        Video: added Keep_Dolby_Vision, off by default
+        Video: fixed the scaling filter and the bitrate lookup for files without statistics
+        Subtitles: streams that ffmpeg can not read are skipped, they made the whole transcode fail
+    v2.5
+        Audio: Target_Audio_Language can be a list, added Keep_Original_Audio, off by default
+        Subtitles: handled one by one, a single bad one used to drop all of them
 This is my attempt to create an all in one routine that will maintain my library in optimal format
 !!!!FOR MY REQUIREMENTS!!!! Chances are very good you will need to make some changes to this routine
 and it's partner in order to make it work for you.
@@ -44,16 +60,27 @@ Video:  (Only one video stream is used!!)
         Transcode the stream to hevc using 80% of the original streams bitrate
           It could probably be less but if the source is of low bitrate we don�t want to compromise too much on
           the transcode
-    If the source media bitrate is close, within 10%, of the target bitrate and the codec is hevc, it will copy
-     instead of transcode to preserve quality
+    If the source media bitrate is close to the target bitrate, see Min_Size_Difference_to_Transcode, and the codec
+     is hevc, it will copy instead of transcode to preserve quality
     The script will do an on chip transcode, meaning the decode and encode is all done on chip, except for mpeg4
-    which must be decoded on the CPU
-     (TODO: Videos with a framerate higher than a threshold, lets say 30, should be changed)
-Audio:  (Only one audio stream is used!!)
-     The script will choose one audio stream in the file that has:
-        The desired language
+    and 10 bit h264 which must be decoded on the CPU
+    The frame rate is kept, only videos above Target_Framerate are reduced to it. Frames above 30 fps only count
+    for half in the bitrate since they are so similar to the ones around them, I.E. 60 fps gets 1.5x of 30 fps
+    hevc that is already close to, or below, the target is always copied, encoding it again only loses quality
+    The hardware encoder loses Dolby Vision. If Keep_Dolby_Vision is true hevc with Dolby Vision is copied whatever
+    the size, if false it is encoded to HDR10. Profile 5 has no HDR10 to fall back to so it is always copied
+Audio:  (Multiple audio streams can be kept)
+     Target_Audio_Language accepts a comma separated list, I.E. "eng,spa" (2 or 3 letter codes).
+     For each listed language the script keeps ONE stream, the one with:
         The highest channel count
-     If the language is not set on the audio track it assumes it is in the desired language
+        Then the highest bitrate
+     If Keep_Original_Audio is true it also keeps the best stream in the original language of the file,
+        see findOriginalLanguage. This keeps the original Spanish track on a movie like Pan's Labyrinth.
+     Commentary, audio description and similar streams are ignored unless there is nothing else.
+     The original stream (if kept) is output first and flagged default, then the listed languages
+     in the order given.
+     If no stream is marked with a listed language, the best stream without a language is used for it.
+     If nothing matches at all, the best stream is used so a file never ends up silent.
      The audio bit rate is set to a threshold, currently 64K, * number channels in AAC.  This
      seems to give decent results
      If the source audio is less than this rate the script will either:
@@ -61,13 +88,12 @@ Audio:  (Only one audio stream is used!!)
          Transcode the stream to aac using 100% of the original streams bitrate
              It could probably be less but if the source is of low bitrate but, we don�t want
              to compromise too much on the transcode
+ Subtitles:
+     All are copied, except for:
+        mov_text and webvtt are converted to srt
+        Streams that ffmpeg can not read are skipped
  Chapters:
-     If chapters are found the script keeps them unless...
-        Any chapter start time is a negative number (Yes I have seen it)
-        Any duplicate start times are found
-    (TODO: incomplete chapter info gets added to or removed...I have seen 2 chapters in the beginning and
-    then nothing)
-    The second routine will add chapters at set intervals to any file that has no chapters
+     This routine copies the chapters as they are, the second routine decides what to do with them
  Metadata:
     Global metadata is cleared, I.E. title
     Stream specific metadata is copied
@@ -94,7 +120,7 @@ const details = () => ({
   Operation: 'Transcode',
   Description: `***You should not use this*** until you read the comments at the top of the code and understand
 how it works **this does a lot** and is 1 of 2 routines you should to run **Part 1** \n`,
-  Version: '2.4',
+  Version: '2.6',
   Tags: 'pre-processing,ffmpeg,video,audio,qsv,h265,aac',
   Inputs: [{
     name: 'Stats_Days',
@@ -133,7 +159,9 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
     inputUI: {
       type: 'text',
     },
-    tooltip: 'Any frame rate greater than this will be adjusted.',
+    tooltip: `Any frame rate greater than this will be reduced to it, everything else keeps its own frame rate.\\n
+                With 25 any 30 or 60 fps video will stutter, set it to 60 to keep those smooth.\\n
+                The files will be bigger.`,
   }, {
     name: 'Min_Size_Difference_to_Transcode',
     type: 'number',
@@ -177,6 +205,19 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
     },
     tooltip: 'This effects the target bitrate by assuming a compression ratio.',
   }, {
+    name: 'Keep_Dolby_Vision',
+    type: 'boolean',
+    defaultValue: false,
+    inputUI: {
+      type: 'dropdown',
+      options: [
+        'false',
+        'true',
+      ],
+    },
+    tooltip: `The hardware encoder loses Dolby Vision. true copies those videos as they are, whatever the size.\\n
+                false encodes them to plain HDR10, except profile 5 which has no HDR10 to fall back to.`,
+  }, {
     name: 'Target_Audio_Codec',
     type: 'string',
     defaultValue: 'aac',
@@ -191,7 +232,21 @@ how it works **this does a lot** and is 1 of 2 routines you should to run **Part
     inputUI: {
       type: 'text',
     },
-    tooltip: 'Desired Audio Language.',
+    tooltip: `Desired audio language(s), comma separated, I.E. eng or eng,spa,fre.\\n
+              One stream is kept per language, in this order.`,
+  }, {
+    name: 'Keep_Original_Audio',
+    type: 'boolean',
+    defaultValue: false,
+    inputUI: {
+      type: 'dropdown',
+      options: [
+        'false',
+        'true',
+      ],
+    },
+    tooltip: `Also keep the best audio stream in the original language of the file, whatever that is.\\n
+              It becomes the default track.`,
   }, {
     name: 'Target_Audio_Bitrate_Per_Channel',
     type: 'number',
@@ -231,6 +286,139 @@ const findMediaInfoItem = (file, index) => {
   return -1;
 };
 
+// Bitrate from MediaInfo, falling back to the mkv statistics and then ffprobe. NaN if nobody knows
+const getStreamBitrate = (file, index) => {
+  const track = file.mediaInfo.track[findMediaInfoItem(file, index)] || {};
+  const stream = file.ffProbeData.streams[index];
+  const candidates = [track.BitRate, track.extra?.FromStats_BitRate, stream.bit_rate, stream.tags?.BPS];
+  const found = candidates.find((rate) => parseInt(rate, 10) > 0);
+  return found === undefined ? NaN : parseInt(found, 10);
+};
+
+// Same for the video, but estimate it from the whole file if needed. NaN if nobody knows
+const getVideoBitrate = (file, index) => {
+  const bitrate = getStreamBitrate(file, index);
+  if (!isNaN(bitrate)) return bitrate;
+
+  const others = file.ffProbeData.streams
+    .map((stream, i) => (stream.codec_type === 'audio' ? getStreamBitrate(file, i) || 0 : 0))
+    .reduce((sum, rate) => sum + rate, 0);
+  const estimate = parseInt(file.ffProbeData.format?.bit_rate, 10) - others;
+  return estimate > 0 ? estimate : NaN;
+};
+
+const getFrameRate = (file, index) => {
+  const [num, den] = String(file.ffProbeData.streams[index].avg_frame_rate || '').split('/');
+  const candidates = [file.mediaInfo.track[findMediaInfoItem(file, index)]?.FrameRate, num / (den || 1)];
+  return candidates.map(Number).find((rate) => rate > 0 && rate < 1000) || 25;
+};
+
+const getDolbyVision = (file, index) => {
+  const stream = file.ffProbeData.streams[index];
+  const track = file.mediaInfo.track[findMediaInfoItem(file, index)] || {};
+  const record = (stream.side_data_list || []).find((data) => data.dv_profile !== undefined);
+  const present = record !== undefined
+    || /dolby vision/i.test(track.HDR_Format || '')
+    || /^dv(h1|he)$/.test(stream.codec_tag_string || '');
+  const profile5 = record?.dv_profile === 5 || /dvh[e1]\.05/.test(track.HDR_Format_Profile || '');
+  return { present, profile5 };
+};
+
+// Languages can be 2 letters, 3 letters (two flavors) or have a region, make them comparable
+const languageAliases = {
+  en: 'eng',
+  es: 'spa',
+  fr: 'fre',
+  fra: 'fre',
+  de: 'ger',
+  deu: 'ger',
+  it: 'ita',
+  ja: 'jpn',
+  ko: 'kor',
+  zh: 'chi',
+  zho: 'chi',
+  pt: 'por',
+  ru: 'rus',
+  nl: 'dut',
+  nld: 'dut',
+  sv: 'swe',
+  no: 'nor',
+  nob: 'nor',
+  da: 'dan',
+  fi: 'fin',
+  pl: 'pol',
+  hi: 'hin',
+  ar: 'ara',
+  he: 'heb',
+  tr: 'tur',
+  el: 'gre',
+  ell: 'gre',
+  cs: 'cze',
+  ces: 'cze',
+  hu: 'hun',
+  th: 'tha',
+  vi: 'vie',
+  id: 'ind',
+  uk: 'ukr',
+  ro: 'rum',
+  ron: 'rum',
+};
+
+const normalizeLanguage = (language) => {
+  const base = String(language || 'und').trim().toLowerCase().split(/[-_]/)[0] || 'und';
+  return base === 'unk' ? 'und' : languageAliases[base] || base;
+};
+
+// Commentary, audio description, isolated scores... Not just "director", think "Director's Cut"
+const secondaryTitle = new RegExp([
+  'comment', 'kommentar', 'comentari', 'descriptive', 'described', 'audio ?description', 'audiodescri',
+  'visually impaired', 'isolated', 'score only', 'music only', 'music (and|&) effects', '\\bdvs\\b',
+].join('|'), 'i');
+
+const isSecondaryAudio = (stream) => {
+  const disposition = stream.disposition || {};
+  return disposition.comment === 1
+    || disposition.visual_impaired === 1
+    || disposition.descriptions === 1
+    || disposition.clean_effects === 1
+    || secondaryTitle.test(stream.tags?.title || '');
+};
+
+// Most channels wins, then the highest bitrate, then the first one
+const pickBestAudio = (tracks) => tracks.reduce((best, track) => {
+  if (best === undefined || track.channels > best.channels) return track;
+  if (track.channels === best.channels && (track.bitrate || 0) > (best.bitrate || 0)) return track;
+  return best;
+}, undefined);
+
+// There is no certain way to know the original language from the file alone, in order of trust:
+//   1. A track flagged as original
+//   2. The default track, or else the first one
+//   3. If that is a listed language but the file has exactly one other language, use the other one. Dual audio
+//      files are nearly always original + dub, and the dub is often the default
+const findOriginalLanguage = (tracks, targetLanguages) => {
+  const original = tracks.find((track) => track.original);
+  if (original) return { language: original.language, reason: 'flagged as original' };
+
+  const first = tracks.find((track) => track.default) || tracks[0];
+  if (!targetLanguages.includes(first.language)) {
+    return { language: first.language, reason: 'default or first track' };
+  }
+
+  const languages = [...new Set(tracks.map((track) => track.language))].filter((language) => language !== 'und');
+  const others = languages.filter((language) => !targetLanguages.includes(language));
+  if (languages.length === 2 && others.length === 1) {
+    return { language: others[0], reason: 'only other language in the file' };
+  }
+
+  return {
+    language: first.language,
+    reason: others.length > 0
+      ? `default or first track, NOT keeping ${others.join(',')} unless listed in Target_Audio_Language`
+      : 'default or first track',
+  };
+};
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (file, librarySettings, inputs, otherArguments) => {
   // eslint-disable-next-line global-require
@@ -259,6 +447,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
   const targetVideoCodec = inputs.Target_Video_Codec;
   const bolUse10bit = inputs.Use_10bit_Video;
   const targetFrameRate = inputs.Target_Framerate;
+  const bolKeepDolbyVision = inputs.Keep_Dolby_Vision;
   const minSizeDiffForTranscode = inputs.Min_Size_Difference_to_Transcode;
   const targetReductionForCodecSwitchOnly = inputs.Target_Reduction_for_Code_Switch;
   const maxVideoHeight = inputs.Max_Video_Height;
@@ -279,7 +468,11 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
   // Audio
   const targetAudioCodec = inputs.Target_Audio_Codec;
-  const targetAudioLanguage = inputs.Target_Audio_Language;
+  const targetAudioLanguages = String(inputs.Target_Audio_Language || 'eng')
+    .split(',')
+    .filter((language) => language.trim() !== '')
+    .map(normalizeLanguage);
+  const bolKeepOriginalAudio = inputs.Keep_Original_Audio;
   const targetAudioBitratePerChannel = inputs.Target_Audio_Bitrate_Per_Channel;
   const targetAudioChannels = inputs.Target_Audio_Channels;
 
@@ -356,25 +549,13 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
   let bolSource10bit = false;
   let bolTranscodeSoftwareDecode = false;
 
-  let audioNewChannels = 0;
-  let bolTranscodeAudio = false;
-  let bolDownMixAudio = false;
-
-  let audioChannels = 0;
-  let audioBitrate = 0;
-  let audioIdxChannels = 0;
-  let audioIdxBitrate = 0;
-
-  let bolDoSubs = false;
-  let bolForceNoSubs = false;
-  let bolDoSubsConvert = false;
+  const audioTracks = [];
+  const subtitleTracks = [];
 
   const bolDoChapters = true;
 
   let videoIdx = -1;
   let videoIdxFirst = -1;
-  let audioIdx = -1;
-  let audioIdxOther = -1;
 
   let strStreamType = '';
   let MILoc = -1;
@@ -393,11 +574,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         const streamHeight = file.ffProbeData.streams[i].height * 1;
         const streamWidth = file.ffProbeData.streams[i].width * 1;
         const streamFPS = file.mediaInfo.track[MILoc].FrameRate * 1;
-        let streamBR = file.mediaInfo.track[MILoc].BitRate * 1;
-
-        if (isNaN(streamBR)) {
-          streamBR = file.mediaInfo.track[MILoc].extra.FromStats_BitRate * 1;
-        }
+        const streamBR = getVideoBitrate(file, i);
 
         let duration = 0;
         if (parseFloat(file.ffProbeData?.format?.duration) > 0) {
@@ -418,13 +595,8 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         if (videoIdx === -1) {
           videoIdx = i;
         } else {
-          const MILocC = findMediaInfoItem(file, videoIdx);
           const curStreamWidth = file.ffProbeData.streams[videoIdx].width * 1;
-          let curStreamBR = file.mediaInfo.track[MILocC].BitRate * 1;
-
-          if (isNaN(curStreamBR)) {
-            curStreamBR = file.mediaInfo.track[MILocC].extra.FromStats_BitRate * 1;
-          }
+          const curStreamBR = getVideoBitrate(file, videoIdx);
 
           // Only check here based on bitrate and video width
           if (streamBR > curStreamBR && streamWidth >= curStreamWidth) {
@@ -438,74 +610,40 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     // Looking For Audio
     /// ///////////////////////////////////////////////////////////////////////////////////////////////////
     if (strStreamType === 'audio') {
-      audioChannels = file.ffProbeData.streams[i].channels * 1;
-      audioBitrate = file.mediaInfo.track[findMediaInfoItem(file, i)].BitRate * 1;
+      const stream = file.ffProbeData.streams[i];
+      const track = {
+        index: i,
+        language: normalizeLanguage(stream.tags?.language),
+        codec: stream.codec_name,
+        channels: stream.channels * 1,
+        layout: stream.channel_layout || '',
+        bitrate: getStreamBitrate(file, i),
+        default: stream.disposition?.default === 1,
+        original: stream.disposition?.original === 1,
+        secondary: isSecondaryAudio(stream),
+      };
+      audioTracks.push(track);
 
-      if (isNaN(audioBitrate)) {
-        audioBitrate = file.mediaInfo.track[findMediaInfoItem(file, i)].extra.FromStats_BitRate * 1;
-      }
-
-      if (
-        file.ffProbeData.streams[i].tags !== undefined
-        && file.ffProbeData.streams[i].tags.language === targetAudioLanguage
-      ) {
-        response.infoLog
-          += `Audio stream ${i}:${targetAudioLanguage}`
-          + `:${file.ffProbeData.streams[i].codec_name}:${audioChannels}:${audioBitrate}bps:`;
-
-        if (audioIdx === -1) {
-          response.infoLog += 'First Audio Stream \n';
-          audioIdx = i;
-        } else {
-          audioIdxChannels = file.ffProbeData.streams[audioIdx].channels * 1;
-          audioIdxBitrate = file.mediaInfo.track[findMediaInfoItem(file, audioIdx)].BitRate;
-
-          if (audioChannels > audioIdxChannels) {
-            response.infoLog += 'More Audio Channels \n';
-            audioIdx = i;
-          } else if (audioChannels === audioIdxChannels && audioBitrate > audioIdxBitrate) {
-            response.infoLog += 'Higher Audio Rate \n';
-            audioIdx = i;
-          }
-        }
-      } else {
-        response.infoLog += `Audio stream ${i}:???:${file.ffProbeData.streams[i].codec_name}`
-          + `:${audioChannels}:${audioBitrate}bps:`;
-
-        if (audioIdxOther === -1) {
-          response.infoLog += 'First Audio Stream \n';
-          audioIdxOther = i;
-        } else {
-          audioIdxChannels = file.ffProbeData.streams[audioIdxOther].channels * 1;
-          audioIdxBitrate = file.mediaInfo.track[findMediaInfoItem(file, audioIdxOther)].BitRate;
-
-          if (audioChannels > audioIdxChannels) {
-            response.infoLog += 'More Audio Channels \n';
-            audioIdxOther = i;
-          } else if (audioChannels === audioIdxChannels && audioBitrate > audioIdxBitrate) {
-            response.infoLog += 'Higher Audio Rate \n';
-            audioIdxOther = i;
-          }
-        }
-      }
+      response.infoLog += `Audio stream ${i}:${track.language}:${track.codec}:${track.channels}:${track.bitrate}bps`
+        + `${track.secondary ? ':Commentary or similar' : ''} \n`;
     }
     /// ///////////////////////////////////////////////////////////////////////////////////////////////////
 
     // Looking For Subtitles
     /// ///////////////////////////////////////////////////////////////////////////////////////////////////
-    if (!bolForceNoSubs && !bolDoSubs && (strStreamType === 'text' || strStreamType === 'subtitle')) {
-      // A sub has an S_TEXT/WEBVTT codec, ffmpeg will fail with it
-      if (file.mediaInfo.track[findMediaInfoItem(file, i)].CodecID !== 'S_TEXT/WEBVTT') {
-        bolDoSubs = true;
-        if (file.ffProbeData.streams[i].codec_name === 'mov_text') {
-          bolDoSubsConvert = true;
-          response.infoLog += 'SubTitles Found (mov_text), will convert \n';
-        } else {
-          response.infoLog += 'SubTitles Found, will copy \n';
-        }
+    if (strStreamType === 'text' || strStreamType === 'subtitle') {
+      const subCodec = file.ffProbeData.streams[i].codec_name;
+      const subMI = file.mediaInfo.track[findMediaInfoItem(file, i)];
+
+      if (subCodec === 'mov_text' || subCodec === 'webvtt') {
+        subtitleTracks.push({ index: i, codec: 'srt' });
+        response.infoLog += `SubTitles Found ${i} (${subCodec}), will convert \n`;
+      } else if (subMI?.CodecID === 'S_TEXT/WEBVTT' || subCodec === undefined) {
+        // ffmpeg can not read this one and will fail with it, only skip this stream and not all of them
+        response.infoLog += `SubTitles Found ${i} (unreadable by ffmpeg), will not copy \n`;
       } else {
-        response.infoLog += 'SubTitles Found (S_TEXT/WEBVTT), will not copy \n';
-        bolForceNoSubs = true;
+        subtitleTracks.push({ index: i, codec: 'copy' });
+        response.infoLog += `SubTitles Found ${i}, will copy \n`;
       }
     }
     /// ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -520,29 +658,23 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
   }
 
   bolTranscodeVideo = true; // We will assume we will be transcoding
-  MILoc = findMediaInfoItem(file, videoIdx);
 
   let videoHeight = file.ffProbeData.streams[videoIdx].height * 1;
   let videoWidth = file.ffProbeData.streams[videoIdx].width * 1;
-  let videoFPS = file.mediaInfo.track[MILoc].FrameRate * 1;
-  let videoBR = file.mediaInfo.track[MILoc].BitRate * 1;
+  const videoFPS = getFrameRate(file, videoIdx);
+  const videoBR = getVideoBitrate(file, videoIdx);
 
-  if (isNaN(videoBR)) {
-    videoBR = file.mediaInfo.track[MILoc].extra.FromStats_BitRate * 1;
-  }
-
+  // The profile is not enough, I.E. AV1 Main can be both
   if (
-    file.ffProbeData.streams[videoIdx].profile !== undefined
-    && file.ffProbeData.streams[videoIdx].profile.includes !== undefined
-    && file.ffProbeData.streams[videoIdx].profile.includes('10')) {
+    String(file.ffProbeData.streams[videoIdx].profile || '').includes('10')
+    || /(10(le|be)|p010)$/.test(file.ffProbeData.streams[videoIdx].pix_fmt || '')
+  ) {
     bolSource10bit = true;
   }
 
-  // Source is Variable Frame rate but we will transcode to fixed
-  if (file.mediaInfo.track[MILoc].FrameRate_Mode === 'VFR') videoFPS = 9999;
-
   if (videoFPS > targetFrameRate && file.container !== 'ts') {
-    bolChangeFrameRateVideo = true; // Need to fix this it does not work :-(
+    bolChangeFrameRateVideo = true;
+    response.infoLog += `Video Frame Rate, ${videoFPS}, is higher than ${targetFrameRate}, need to reduce \n`;
   }
 
   // Lets see if we need to scale down the video size
@@ -556,13 +688,15 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
   }
 
   // Figure out the desired bitrate
-  optimalVideoBitrate = Math.floor((videoHeight * videoWidth * targetFrameRate) * targetCodecCompression);
+  const outputFPS = bolChangeFrameRateVideo ? targetFrameRate : videoFPS;
+  const bitrateFPS = Math.min(outputFPS, 30) + Math.max(outputFPS - 30, 0) / 2;
+  optimalVideoBitrate = Math.floor((videoHeight * videoWidth * bitrateFPS) * targetCodecCompression);
   response.infoLog += `Pre Video Calc: ${videoHeight}, ${videoWidth}, ${videoFPS}, ${optimalVideoBitrate} \n`;
 
   // We need to check for a minimum bitrate
-  if ((videoHeight * videoWidth) > minVideoPixels4K && optimalVideoBitrate < minVideoPixels4K) {
+  if ((videoHeight * videoWidth) > minVideoPixels4K && optimalVideoBitrate < minVideoRate4K) {
     response.infoLog
-      += `Video Bitrate calulcated for 4K, ${optimalVideoBitrate}, is below minimum, ${minVideoPixels4K} \n`;
+      += `Video Bitrate calulcated for 4K, ${optimalVideoBitrate}, is below minimum, ${minVideoRate4K} \n`;
     optimalVideoBitrate = minVideoRate4K;
   } else if ((videoHeight * videoWidth) > minVideoPixels2K && optimalVideoBitrate < minVideoRate2K) {
     response.infoLog
@@ -591,7 +725,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         + 'need to decode with software codec \n';
     } else if (
       file.ffProbeData.streams[videoIdx].codec_name === 'h264'
-      && file.ffProbeData.streams[videoIdx].profile.includes('10')
+      && bolSource10bit
     ) {
       // If the source is 10 bit then we must software decode since qsv will not decode 264 10 bit??
       bolTranscodeSoftwareDecode = true;
@@ -601,20 +735,27 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     }
   }
 
-  if (videoBR < (optimalVideoBitrate * minSizeDiffForTranscode)) {
+  const bolIsTargetCodec = file.ffProbeData.streams[videoIdx].codec_name === targetVideoCodec;
+  const dolbyVision = getDolbyVision(file, videoIdx);
+
+  if (bolIsTargetCodec && !bolScaleVideo && dolbyVision.present && (bolKeepDolbyVision || dolbyVision.profile5)) {
+    response.infoLog += 'Video has Dolby Vision that would be lost, using existing stream \n';
+    bolTranscodeVideo = false;
+  } else if (bolIsTargetCodec && !bolScaleVideo && isNaN(videoBR)) {
+    response.infoLog += 'Video existing Bitrate is unknown, using existing stream \n';
+    bolTranscodeVideo = false;
+  } else if (videoBR < (optimalVideoBitrate * minSizeDiffForTranscode)) {
     // We need to be careful here are else we could produce a bad quality
     response.infoLog += 'Low source bitrate! \n';
-    if (file.ffProbeData.streams[videoIdx].codec_name === targetVideoCodec) {
-      if (bolSource10bit === bolUse10bit) {
-        response.infoLog
-        += `Video existing Bitrate, ${videoBR}, is close to target Bitrate, `
+    if (bolIsTargetCodec && !bolScaleVideo) {
+      // Nothing to gain, not even for a different bit depth
+      response.infoLog
+        += `Video existing Bitrate, ${videoBR}, is close to, or lower than, target Bitrate, `
         + `${optimalVideoBitrate}, using existing stream \n`;
-        bolTranscodeVideo = false;
-      } else {
-        response.infoLog
-        += 'Video existing bit depth is different from target, without a codec change, using using existing bitrate \n';
-        optimalVideoBitrate = videoBR;
-      }
+      bolTranscodeVideo = false;
+    } else if (bolIsTargetCodec) {
+      // Has to be scaled down, never go up in bitrate
+      optimalVideoBitrate = Math.min(optimalVideoBitrate, videoBR);
     } else {
       // We have a codec change with not much meat so we need to adjust are target rate
       response.infoLog += `Video existing Bitrate, ${videoBR}, is close to, or lower than, target Bitrate, `;
@@ -634,61 +775,85 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
   // Audio Decision section
   /// ///////////////////////////////////////////////////////////////////////////////////////////////////
-  if (audioIdx === -1) {
-    if (audioIdxOther !== -1) {
-      response.infoLog += 'Using Unknown Audio Track !! \n';
-      audioIdx = audioIdxOther;
-    } else {
-      response.processFile = false;
-      response.infoLog += 'No Audio Track !! \n';
-      return response;
+  if (audioTracks.length === 0) {
+    response.processFile = false;
+    response.infoLog += 'No Audio Track !! \n';
+    return response;
+  }
+
+  // Only fall back to commentary and such if there is nothing else
+  let audioCandidates = audioTracks.filter((track) => !track.secondary);
+  if (audioCandidates.length === 0) {
+    response.infoLog += 'Only commentary or similar Audio Tracks found, using those !! \n';
+    audioCandidates = audioTracks;
+  }
+
+  const wantedTracks = [];
+  const bestAudioFor = (language) => pickBestAudio(audioCandidates.filter((track) => track.language === language));
+  if (bolKeepOriginalAudio) {
+    const original = findOriginalLanguage(audioCandidates, targetAudioLanguages);
+    response.infoLog += `Original Audio Language: ${original.language} (${original.reason}) \n`;
+    wantedTracks.push(bestAudioFor(original.language));
+  }
+
+  const listedTracks = targetAudioLanguages.map(bestAudioFor).filter((track) => track !== undefined);
+  // No stream is marked with a listed language, assume that one without a language is
+  wantedTracks.push(...(listedTracks.length > 0 ? listedTracks : [bestAudioFor('und')]));
+
+  let keptAudio = [...new Set(wantedTracks.filter((track) => track !== undefined))];
+  if (keptAudio.length === 0) {
+    response.infoLog += 'No Audio Track in a wanted language, using the best one !! \n';
+    keptAudio = [pickBestAudio(audioCandidates)];
+  }
+
+  // Now what are we going todo with each audio track
+  const audioOutputs = keptAudio.map((track) => {
+    const strName = `Audio ${track.index}:${track.language}`;
+    const output = {
+      index: track.index,
+      transcode: false,
+      channels: Math.min(track.channels, targetAudioChannels),
+      downMix: track.channels > targetAudioChannels,
+      layout: '',
+      bitrate: 0,
+    };
+    output.bitrate = output.channels * targetAudioBitratePerChannel;
+
+    if (output.downMix) {
+      output.transcode = true;
+      response.infoLog += `${strName} existing Channels, ${track.channels}, `
+        + `is higher than target, ${targetAudioChannels} \n`;
     }
-  }
 
-  let audioBR = file.mediaInfo.track[findMediaInfoItem(file, audioIdx)].BitRate * 1;
-
-  if (isNaN(audioBR)) {
-    audioBR = file.mediaInfo.track[findMediaInfoItem(file, audioIdx)].extra.FromStats_BitRate * 1;
-  }
-
-  if (file.ffProbeData.streams[audioIdx].channels > targetAudioChannels) {
-    bolDownMixAudio = true;
-    audioNewChannels = targetAudioChannels;
-    response.infoLog
-    += `Audio existing Channels, ${file.ffProbeData.streams[audioIdx].channels}, `
-    + `is higher than target, ${targetAudioChannels} \n`;
-  } else {
-    audioNewChannels = file.ffProbeData.streams[audioIdx].channels;
-  }
-
-  let optimalAudioBitrate = audioNewChannels * targetAudioBitratePerChannel;
-
-  // Now what are we going todo with the audio part
-  if (audioBR > (optimalAudioBitrate * 1.1)) {
-    bolTranscodeAudio = true;
-    response.infoLog += `Audio existing Bitrate, ${audioBR}, is higher than target, ${optimalAudioBitrate} \n`;
-  }
-
-  // If the audio codec is not what we want then we should transcode
-  if (file.ffProbeData.streams[audioIdx].codec_name !== targetAudioCodec) {
-    bolTranscodeAudio = true;
-    response.infoLog
-    += `Audio Codec, ${file.ffProbeData.streams[audioIdx].codec_name}, is different than target, `
-    + `${targetAudioCodec}, Changing \n`;
-  }
-
-  // If the source bitrate is less than out target bitrate we should not ever go up
-  if (audioBR < optimalAudioBitrate) {
-    response.infoLog += `Audio existing Bitrate, ${audioBR}, is lower than target,`
-    + ` ${optimalAudioBitrate}, using existing `;
-    optimalAudioBitrate = audioBR;
-    if (file.ffProbeData.streams[audioIdx].codec_name !== targetAudioCodec) {
-      response.infoLog += 'rate';
-    } else {
-      response.infoLog += 'stream';
+    if (track.bitrate > (output.bitrate * 1.1)) {
+      output.transcode = true;
+      response.infoLog += `${strName} existing Bitrate, ${track.bitrate}, is higher than target, ${output.bitrate} \n`;
     }
-    response.infoLog += ' \n';
-  }
+
+    // If the audio codec is not what we want then we should transcode
+    if (track.codec !== targetAudioCodec) {
+      output.transcode = true;
+      response.infoLog += `${strName} Codec, ${track.codec}, is different than target, `
+        + `${targetAudioCodec}, Changing \n`;
+    }
+
+    // If the source bitrate is less than out target bitrate we should not ever go up
+    if (track.bitrate < output.bitrate) {
+      response.infoLog += `${strName} existing Bitrate, ${track.bitrate}, is lower than target, ${output.bitrate}, `
+        + `using existing ${output.transcode ? 'rate' : 'stream'} \n`;
+      output.bitrate = track.bitrate;
+    }
+
+    // AAC has no standard way to store the (side) layouts, ffmpeg writes a custom one that players and MediaInfo
+    // misread, I.E. a missing LFE. The speakers are the same so use the normal layout
+    if (output.transcode && !output.downMix && ['5.1(side)', '5.0(side)'].includes(track.layout)) {
+      output.layout = track.layout.replace('(side)', '');
+    }
+
+    return output;
+  });
+  const keptNames = keptAudio.map((track) => `${track.index}:${track.language}`).join(', ');
+  response.infoLog += `Keeping Audio streams: ${keptNames} \n`;
   /// ///////////////////////////////////////////////////////////////////////////////////////////////////
 
   // lets assemble our ffmpeg command
@@ -710,86 +875,60 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     // Used to make the output 10bit, I think the quotes need to be this way for ffmpeg
     strFFcmd += ' -c:v:0 hevc_vaapi ';
 
-    if (bolScaleVideo || bolUse10bit || bolTranscodeSoftwareDecode || bolChangeFrameRateVideo) {
-      let strOptions = '';
-      let strFormat = '';
+    const filters = [];
+    if (bolChangeFrameRateVideo) {
+      filters.push(`fps=${targetFrameRate}`);
+    }
+
+    // p010 is 10 bit, nv12 is 8 bit
+    const strFormat = bolUse10bit ? 'p010' : 'nv12';
+    if (bolTranscodeSoftwareDecode) {
+      // Frames are in normal memory, get them in the wanted size and bit depth and then send them to the GPU
       if (bolScaleVideo) {
-        // Used when video is above our target
-        strOptions += `w=-1:h=${maxVideoHeight}`;
+        filters.push(`scale=w=-2:h=${maxVideoHeight}`);
       }
-
-      let strChangeVideoRateString = '';
-      if (bolChangeFrameRateVideo) {
-        // Used to change the framerate to the target framerate
-        strChangeVideoRateString = `fps=${targetFrameRate},`;
+      filters.push(`format=${strFormat}`, 'hwupload');
+    } else {
+      // Frames are already on the GPU
+      const scaleOptions = [];
+      if (bolScaleVideo) {
+        scaleOptions.push('w=-2', `h=${maxVideoHeight}`);
       }
-
-      if (strFormat.length > 0) {
-        strFormat += '=';
+      if (bolUse10bit !== bolSource10bit) {
+        scaleOptions.push(`format=${strFormat}`);
       }
-
-      if (bolUse10bit && !bolSource10bit) {
-        // Used to make the output 10bit
-        strFormat += 'p010';
-      }
-
-      if (!bolUse10bit && bolSource10bit) {
-        // Used to make the output 8bit
-        strFormat += 'p008';
-      }
-
-      if (bolTranscodeSoftwareDecode) {
-        if (bolSource10bit) {
-          if (strFormat.length > 0) {
-            strFormat += ',';
-          }
-          // Used to make it sure the software decode is in the proper pixel format
-          strFormat += 'nv12|vaapi';
-        }
-        if (strFormat.length > 0) {
-          strFormat += ',';
-        }
-        // Used to make it use software decode if necessary
-        strFormat += 'hwupload';
-      }
-
-      if (strFormat.length > 0) {
-        if (strOptions.length > 0) {
-          strOptions += ',';
-        }
-        strOptions += `format=${strFormat}`;
-      }
-
-      if (bolTranscodeSoftwareDecode) {
-        strFFcmd += ` -vf "${strChangeVideoRateString} ${strOptions}" `;
-      } else {
-        strFFcmd += ` -vf "${strChangeVideoRateString} scale_vaapi=${strOptions}" `;
+      if (scaleOptions.length > 0) {
+        filters.push(`scale_vaapi=${scaleOptions.join(':')}`);
       }
     }
-    // Used when video is above our target
+
+    if (filters.length > 0) {
+      strFFcmd += ` -vf "${filters.join(',')}" `;
+    }
     strFFcmd += ` -b:v ${optimalVideoBitrate} `;
   } else {
     strFFcmd += ' -c:v:0 copy ';
   }
 
-  strFFcmd += ` -map 0:${audioIdx} `;
-  if (bolTranscodeAudio) {
-    strFFcmd += ` -c:a:0 ${targetAudioCodec} -b:a ${optimalAudioBitrate} `;
-  } else {
-    strFFcmd += ' -c:a:0 copy ';
-  }
-  if (bolDownMixAudio) {
-    strFFcmd += ` -ac ${audioNewChannels} `;
-  }
-  if (bolForceNoSubs) {
-    strFFcmd += ' -map -0:s ';
-  } else if (bolDoSubs) {
-    if (bolDoSubsConvert) {
-      strFFcmd += ' -map 0:s -c:s srt ';
+  audioOutputs.forEach((output, i) => {
+    strFFcmd += ` -map 0:${output.index} `;
+    if (output.transcode) {
+      strFFcmd += ` -c:a:${i} ${targetAudioCodec} -b:a:${i} ${output.bitrate} `;
+      if (output.downMix) {
+        strFFcmd += ` -ac:a:${i} ${output.channels} `;
+      }
+      if (output.layout !== '') {
+        strFFcmd += ` -filter:a:${i} aformat=channel_layouts=${output.layout} `;
+      }
     } else {
-      strFFcmd += ' -map 0:s -scodec copy ';
+      strFFcmd += ` -c:a:${i} copy `;
     }
-  }
+    strFFcmd += ` -disposition:a:${i} ${i === 0 ? 'default' : '0'} `;
+  });
+
+  subtitleTracks.forEach((track, i) => {
+    strFFcmd += ` -map 0:${track.index} -c:s:${i} ${track.codec} `;
+  });
 
   if (inputs.test === true) {
     strFFcmd += ' -map_metadata:g -1 -metadata JBDONEVERSION=1 -metadata JBDONEDATE=2023-10-12T00:00:49.483Z ';
