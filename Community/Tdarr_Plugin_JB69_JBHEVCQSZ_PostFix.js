@@ -4,6 +4,18 @@
 //  Author: JarBinks, Zachg99, Jeff47
 //  Date: 04/11/2021
 //
+//  Changes:
+//      v2.3 (12/28/2026)
+//          Chapter_Mode is keep_any by default, existing chapters are always kept
+//          If the chapters can not be read they are left alone instead of replaced
+//          File names with special characters work, mkvpropedit no longer runs through a shell
+//          Statistics written by newer mkvtoolnix versions are recognized, mkvpropedit only runs if there is something to do
+//          Errors from mkvpropedit are shown in the log
+//      v2.2
+//          Added Chapter_Mode, before this chapters were always replaced
+//      v2.1
+//          The first audio track is only marked as English if it has no language, before this it always was
+//
 //  This is my attempt to create an all in one routine that will maintain my library in optimal format !!!!FOR MY REQUIREMENTS!!!!
 //      Chances are very good you will need to make some changes to this routine and it's partner in order to make it work for you
 //      Chances are also very good you will need to run linux commands and learn about ffmpeg, vaapi, Tdarr and this script
@@ -22,8 +34,6 @@
 //      Tdarr does not seem to handle when a plugin code takes a while to run so all effort has been made minimize time within the plugin code
 //          This is especially noticeable on a library reset and these scripts because of the extra time spent analyzing the media files
 //
-//  (TODO: If the file name has non standard characters in it some calls to external programs will fail, I have seen it in about 0.2% of files)
-//
 //  Video:  (Only one video stream is used!!)
 //      The script computes a desired bitrate based on the following equation
 //      (videoheight * videowidth * videoFPS) * targetcodeccompression//
@@ -36,11 +46,11 @@
 //          Transcode the stream to hevc using 80% of the original streams bitrate
 //              It could probably be less but if the source is of low bitrate we don’t want to compromise too much on the transcode
 //
-//      If the source media bitrate is close, within 10%, of the target bitrate and the codec is hevc, it will copy instead of transcode to preserve quality
+//      If the source media bitrate is close to the target bitrate and the codec is hevc, it will copy instead of transcode to preserve quality
 //
-//      The script will do an on chip transcode, meaning the decode and encode is all done on chip, except for mpeg4 which must be decoded on the CPU
+//      The script will do an on chip transcode, meaning the decode and encode is all done on chip, except for mpeg4 and 10 bit h264 which must be decoded on the CPU
 //
-//      (TODO: Videos with a framerate higher than a threshold, lets say 30, should be changed)
+//      The frame rate is kept unless it is above a limit, see the first routine
 //
 //  Audio:  (Multiple audio streams can be kept, see the first routine)
 //      This routine only marks the first audio track as English if it has no language at all
@@ -54,10 +64,14 @@
 //
 //  Subtitles:
 //      All are copied (They usually take up little space so I keep them)
-//      Any that are in mov_text will be converted to srt
+//      Any that are in mov_text or webvtt will be converted to srt
+//      Any that ffmpeg can not read are skipped
 //
 //  Chapters:
 //      Chapter_Mode decides what happens to existing chapters, by default all of them are kept
+//          keep_any: keep them whatever they look like
+//          smart: keep them unless they look broken or incomplete
+//          always_generic: always replace them
 //      Chapters at set intervals are added to any file that has none
 //
 //  Metadata:

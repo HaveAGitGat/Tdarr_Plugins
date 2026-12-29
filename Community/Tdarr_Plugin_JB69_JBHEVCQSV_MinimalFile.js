@@ -8,6 +8,21 @@
 /// ///////////////////////////////////////////////////////////////////////////////////////////////////
 Author: JarBinks, Zachg99, Jeff47
 Date: 03/22/2022
+Changes:
+    v2.6 (12/28/2026)
+        Audio: find the original language, also for dual audio files where the dub is the default
+        Audio: commentary, audio description and similar streams are never kept if there is anything else
+        Audio: 5.1(side) and 5.0(side) sources are written with the normal AAC layout, players misread the old one
+        Video: Target_Framerate is now 60 and only a limit, the bitrate follows the frame rate of the file
+        Video: variable frame rate files are left alone
+        Video: hevc near or below the target is always copied, even if the bit depth is different
+        Video: 10 bit h264 stays 10 bit, it was reduced to 8 bit before the encode
+        Video: added Keep_Dolby_Vision
+        Video: fixed the scaling filter and the bitrate lookup for files without statistics
+        Subtitles: streams that ffmpeg can not read are skipped, they made the whole transcode fail
+    v2.5
+        Audio: Target_Audio_Language can be a list, added Keep_Original_Audio
+        Subtitles: handled one by one, a single bad one used to drop all of them
 This is my attempt to create an all in one routine that will maintain my library in optimal format
 !!!!FOR MY REQUIREMENTS!!!! Chances are very good you will need to make some changes to this routine
 and it's partner in order to make it work for you.
@@ -44,13 +59,15 @@ Video:  (Only one video stream is used!!)
         Transcode the stream to hevc using 80% of the original streams bitrate
           It could probably be less but if the source is of low bitrate we don�t want to compromise too much on
           the transcode
-    If the source media bitrate is close, within 10%, of the target bitrate and the codec is hevc, it will copy
-     instead of transcode to preserve quality
+    If the source media bitrate is close to the target bitrate, see Min_Size_Difference_to_Transcode, and the codec
+     is hevc, it will copy instead of transcode to preserve quality
     The script will do an on chip transcode, meaning the decode and encode is all done on chip, except for mpeg4
-    which must be decoded on the CPU
+    and 10 bit h264 which must be decoded on the CPU
     The frame rate is kept, only videos above Target_Framerate are reduced to it. Frames above 30 fps only count
     for half in the bitrate since they are so similar to the ones around them, I.E. 60 fps gets 1.5x of 30 fps
     hevc that is already close to, or below, the target is always copied, encoding it again only loses quality
+    The hardware encoder loses Dolby Vision. If Keep_Dolby_Vision is true hevc with Dolby Vision is copied whatever
+    the size, if false it is encoded to HDR10. Profile 5 has no HDR10 to fall back to so it is always copied
 Audio:  (Multiple audio streams can be kept)
      Target_Audio_Language accepts a comma separated list, I.E. "eng,spa" (2 or 3 letter codes).
      For each listed language the script keeps ONE stream, the one with:
@@ -70,13 +87,12 @@ Audio:  (Multiple audio streams can be kept)
          Transcode the stream to aac using 100% of the original streams bitrate
              It could probably be less but if the source is of low bitrate but, we don�t want
              to compromise too much on the transcode
+ Subtitles:
+     All are copied, except for:
+        mov_text and webvtt are converted to srt
+        Streams that ffmpeg can not read are skipped
  Chapters:
-     If chapters are found the script keeps them unless...
-        Any chapter start time is a negative number (Yes I have seen it)
-        Any duplicate start times are found
-    (TODO: incomplete chapter info gets added to or removed...I have seen 2 chapters in the beginning and
-    then nothing)
-    The second routine will add chapters at set intervals to any file that has no chapters
+     This routine copies the chapters as they are, the second routine decides what to do with them
  Metadata:
     Global metadata is cleared, I.E. title
     Stream specific metadata is copied
