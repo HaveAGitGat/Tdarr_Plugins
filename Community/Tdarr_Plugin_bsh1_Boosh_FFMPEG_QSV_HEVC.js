@@ -384,6 +384,13 @@ let videoBR = 0;
 let hdrEnabled = false;
 let videoProfile = '';
 
+// MediaInfo groups its tracks by type, so they aren't in the same order as the ffprobe streams
+const getMediaInfoVideoTrack = (file, streamIndex) => {
+  const tracks = file.mediaInfo?.track || [];
+  const videoTracks = tracks.filter((track) => track['@type'] === 'Video');
+  return videoTracks.find((track) => track.StreamOrder === String(streamIndex)) || videoTracks[0] || {};
+};
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const plugin = (file, librarySettings, inputs, otherArguments) => {
   const lib = require('../methods/lib')();
@@ -421,7 +428,7 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         && file.ffProbeData.streams[i].codec_name !== 'png') {
         if (videoBR <= 0) { // Process if videoBR is not yet valid
           try { // Try checking file stats using Mediainfo first, then ffprobe.
-            videoBR = Number(file.mediaInfo.track[i + 1].BitRate) / 1000;
+            videoBR = Number(getMediaInfoVideoTrack(file, i).BitRate) / 1000;
             if (videoBR <= 0 || Number.isNaN(videoBR)) {
               if (Number(file.ffProbeData.streams[i].tags.BPS) > 0) {
                 videoBR = file.ffProbeData.streams[i].tags.BPS / 1000;
@@ -443,8 +450,8 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
               duration = file.meta.Duration / 60;
             }
             if (duration <= 0 || Number.isNaN(duration)) {
-              if (typeof file.mediaInfo.track[i + 1].Duration !== 'undefined') {
-                duration = file.mediaInfo.track[i + 1].Duration;
+              if (typeof getMediaInfoVideoTrack(file, i).Duration !== 'undefined') {
+                duration = getMediaInfoVideoTrack(file, i).Duration;
                 duration = (new Date(`1970-01-01T${duration}Z`).getTime() / 1000) / 60;
               } else if (typeof file.ffProbeData.streams[i].tags.DURATION !== 'undefined') {
                 duration = file.ffProbeData.streams[i].tags.DURATION;
@@ -639,9 +646,9 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
           // Had at least one case where a file contained no evident HDR data but was marked as HDR content
           // meaning transcode OR plex would butcher the file
           try {
-            if (typeof file.mediaInfo.track[i + 1].HDR_Format !== 'undefined') {
+            if (typeof getMediaInfoVideoTrack(file, i).HDR_Format !== 'undefined') {
               response.infoLog += '==ERROR== This file has Media data implying it is HDR '
-                + `(${file.mediaInfo.track[i + 1].HDR_Format}), `
+                + `(${getMediaInfoVideoTrack(file, i).HDR_Format}), `
                 + 'but no details about color space or primaries... '
                 + 'Unable to convert and safely keep HDR data. Aborting!\n';
               return response;
@@ -652,11 +659,11 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
         } else {
           // If specifically marked Dolby Vision
           try {
-            if (file.mediaInfo.track[i + 1].HDR_Format.search('Dolby Vision') >= 0
-              || file.mediaInfo.track[i + 1].HDR_Format.search('HDR10+') >= 0
-              || file.mediaInfo.track[i + 1].HDR_Format.search('SMPTE ST 2094 App 4') >= 0) {
+            if (getMediaInfoVideoTrack(file, i).HDR_Format.search('Dolby Vision') >= 0
+              || getMediaInfoVideoTrack(file, i).HDR_Format.search('HDR10+') >= 0
+              || getMediaInfoVideoTrack(file, i).HDR_Format.search('SMPTE ST 2094 App 4') >= 0) {
               response.infoLog += '==ERROR== This file has HDR metadata that cannot be re-encoded '
-                + `(${file.mediaInfo.track[i + 1].HDR_Format}), `
+                + `(${getMediaInfoVideoTrack(file, i).HDR_Format}), `
                 + 'Currently we cannot safely convert this HDR format and retain the Dolby Vision or HDR10+ format. '
                 + 'Aborting!\n';
               return response;

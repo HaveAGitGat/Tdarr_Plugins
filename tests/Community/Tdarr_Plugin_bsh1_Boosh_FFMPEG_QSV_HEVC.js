@@ -754,5 +754,51 @@ const tests = [
       },
     },
   },
+  // Test 11 - Audio stream before the video stream
+  {
+    input: {
+      file: (() => {
+        const file = _.cloneDeep(require('../sampleData/media/sampleH264_1.json'));
+        const [video, audio] = file.ffProbeData.streams;
+        file.ffProbeData.streams = [{ ...audio, index: 0 }, { ...video, index: 1 }];
+        file.mediaInfo.track[1].StreamOrder = '1';
+        file.mediaInfo.track[2].StreamOrder = '0';
+        return file;
+      })(),
+      librarySettings: {},
+      inputs: {},
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      infoLog: '☑ It looks like the current video bitrate is 1206kbps.',
+    },
+    outputModify: (output) => ({
+      processFile: output.processFile,
+      infoLog: output.infoLog.split('\n')[0],
+    }),
+  },
+  // Test 12 - No MediaInfo, falls back to the ffprobe BPS tag
+  {
+    input: {
+      file: (() => {
+        const file = _.cloneDeep(require('../sampleData/media/sampleH264_1.json'));
+        delete file.mediaInfo;
+        file.ffProbeData.streams[0].tags.BPS = '1500000';
+        return file;
+      })(),
+      librarySettings: {},
+      inputs: {},
+      otherArguments: {},
+    },
+    output: {
+      processFile: true,
+      infoLog: '☑ It looks like the current video bitrate is 1500kbps.',
+    },
+    outputModify: (output) => ({
+      processFile: output.processFile,
+      infoLog: output.infoLog.split('\n')[0],
+    }),
+  },
 ];
 void run(tests);
